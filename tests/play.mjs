@@ -1,6 +1,6 @@
 // Plays the production build in Chrome at iPhone size with real multi-touch input.
 // Run "npm run build" first. Pictures go to test-output.
-// "touch", "world" or "water" as an argument runs only that part, so all can run at the same time.
+// "touch", "world", "water" or "village" as an argument runs only that part, so all can run at the same time.
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
@@ -8,7 +8,7 @@ import { preview } from 'vite';
 
 const OUTPUT = 'test-output';
 const part = process.argv[2] ?? 'all';
-const server = await preview({ preview: { port: { world: 4192, water: 4193 }[part] ?? 4182 } });
+const server = await preview({ preview: { port: { world: 4192, water: 4193, village: 4194 }[part] ?? 4182 } });
 const browser = await chromium.launch({
   executablePath: process.env.CHROME_PATH ?? '/usr/bin/google-chrome',
   args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--no-sandbox'],
@@ -257,6 +257,36 @@ await check('lost graphics memory is restored', async () => {
   assert.ok(await page.locator('#notice').isHidden());
   const image = await page.screenshot({ path: `${OUTPUT}/restored.png` });
   assert.ok(image.length > 100_000, 'the picture is nearly empty');
+});
+
+await check('with real touches, a house stops Aeren and the camera still turns', async () => {
+  const goal = await page.evaluate(() => {
+    const { body, view, village, stream, controls } = __game;
+    controls.releaseAll();
+    const house = village.BUILDINGS.find(({ model }) => model === 'building_home_A_blue');
+    const direction = { x: 0, z: 0 };
+    view.toWorld(0, 1, direction);
+    body.place(house.x - direction.x * 7, house.z - direction.z * 7);
+    stream.settle(body.position);
+    view.snap(body.position);
+    return { x: house.x, z: house.z };
+  });
+  await wait(300);
+  const before = await read();
+  await touches('touchStart', { 1: STICK });
+  await touches('touchMove', { 1: [STICK[0], STICK[1] - 70] });
+  await wait(1800);
+  const stopped = await read();
+  await touches('touchStart', { 1: [STICK[0], STICK[1] - 70], 2: [520, 120] });
+  await touches('touchMove', { 1: [STICK[0], STICK[1] - 70], 2: [600, 120] });
+  await wait(300);
+  const turned = await read();
+  await page.screenshot({ path: `${OUTPUT}/village.png` });
+  await touches('touchEnd', {});
+  const distance = (state) => Math.hypot(state.x - goal.x, state.z - goal.z);
+  assert.ok(distance(before) > 6.5 && distance(stopped) < 5.5 && distance(stopped) > 2, `${distance(before)} then ${distance(stopped)}`);
+  assert.ok(Math.abs(turned.yaw - stopped.yaw) > 0.2, 'the camera did not turn');
+  return `stopped ${distance(stopped).toFixed(1)} units from the middle of the house`;
 });
 
 // From here the tests step the game directly, which is exact and much faster than real time.
@@ -544,12 +574,12 @@ await check('feet do not slide, and poses never snap', async () => {
   return text;
 });
 
-await check('the scene stays within the drawing budget', async () => {
-  const worst = await page.evaluate(() => {
-    const { body, view, renderer, scene, stream, model, map } = __game;
+/** Draws the view in six directions from every spot and fails when one is too heavy. */
+async function checkBudget(spots) {
+  const worst = await page.evaluate((list) => {
+    const { body, view, renderer, scene, stream, model } = __game;
     const most = { calls: 0, triangles: 0 };
-    const spots = [[0, 0], [10, 10], [-15, -12], ...Object.values(map.roadPoints).flatMap((points) => [points[10], points[20], points[30], points[40]].map(({ x, z }) => [x, z])), [-118, 0], [-110, -50], [115, 60], [-60, 115]];
-    for (const [x, z] of spots) {
+    for (const [x, z] of list) {
       body.place(x, z);
       stream.settle(body.position);
       model.place(body, 1);
@@ -563,12 +593,16 @@ await check('the scene stays within the drawing budget', async () => {
         if (triangles > most.triangles) [most.triangles, most.where] = [triangles, `${x.toFixed(0)}, ${z.toFixed(0)}`];
       }
     }
-    most.views = spots.length * 6;
     return most;
-  });
-  const text = `${worst.calls} draw calls, ${Math.round(worst.triangles / 1000)}k triangles at most, in ${worst.views} views; heaviest at ${worst.where}`;
+  }, spots);
+  const text = `${worst.calls} draw calls, ${Math.round(worst.triangles / 1000)}k triangles at most, in ${spots.length * 6} views; heaviest at ${worst.where}`;
   assert.ok(worst.calls <= 100 && worst.triangles <= 150_000, text);
   return text;
+}
+
+await check('the scene stays within the drawing budget', async () => {
+  const roads = await page.evaluate(() => Object.values(__game.map.roadPoints).flatMap((points) => [points[10], points[20], points[30], points[40]].map(({ x, z }) => [x, z])));
+  return checkBudget([[0, 0], [10, 10], [-15, -12], ...roads, [-118, 0], [-110, -50], [115, 60], [-60, 115]]);
 });
 
 section = 'water';
@@ -730,6 +764,189 @@ await check('the camera never goes under water or into a bridge', async () => {
   });
   assert.ok(result.low > 0.2 && result.blocked <= 30, JSON.stringify(result));
   return `view blocked ${result.blocked} of 1500 times`;
+});
+
+section = 'village';
+
+await check('every door in Willowbrook can be reached along its path', async () => {
+  const result = await page.evaluate(() => {
+    const { body, stream, village } = __game;
+    for (const [number, lane] of village.LANES.entries()) {
+      for (const way of [lane, [...lane].reverse()]) {
+        body.place(way[0][0], way[0][1]);
+        stream.settle(body.position);
+        for (const [x, z] of way.slice(1)) {
+          let left = 99;
+          for (let i = 0; i < 900 && left > 0.5; i++) {
+            const [dx, dz] = [x - body.position.x, z - body.position.z];
+            left = Math.hypot(dx, dz);
+            __game.run(1 / 60, dx / left, dz / left);
+          }
+          if (left > 0.5) return { failed: `path ${number}, ${left.toFixed(1)} units from ${x.toFixed(0)}, ${z.toFixed(0)}` };
+        }
+      }
+    }
+    return { paths: village.LANES.length };
+  });
+  assert.ok(!result.failed, result.failed);
+  return `${result.paths} paths, both ways`;
+});
+
+await check('no building can be entered, from any side, running or jumping', async () => {
+  const result = await page.evaluate(() => {
+    const { body, stream, village } = __game;
+    let tries = 0;
+    // The rooms behind the walls, as left, right, back and front. Porches and market stalls are open.
+    const rooms = {
+      building_home_A_blue: [-1.6, 1.6, -2, 1.5], building_home_B_blue: [-2.5, 2.5, -2, 1.3], building_tavern_yellow: [-2.5, 0, -2.5, 1],
+      building_market_yellow: [-2.8, 2.8, -4.5, -1], building_blacksmith_blue: [-3.8, -1.8, -2, 0], building_windmill_blue: [-1.5, 1.5, -1.5, 1], building_well_blue: [-0.8, 0.8, -0.8, 0.8],
+    };
+    for (const { model, x, z, size, turn } of village.BUILDINGS) {
+      const [west, east, north, south] = rooms[model];
+      const [sin, cos] = [Math.sin(turn), Math.cos(turn)];
+      for (let i = 0; i < 32; i++) {
+        const angle = (i / 32) * Math.PI * 2;
+        const [dx, dz] = [Math.cos(angle), Math.sin(angle)];
+        const start = Math.max(size[0], size[1]) * 0.75 + 1.5;
+        if (village.insideBuilding(x + dx * start, z + dz * start, 0.6)) continue;
+        body.place(x + dx * start, z + dz * start);
+        stream.settle(body.position);
+        let entered = false;
+        __game.run(5, -dx, -dz, (step) => {
+          if (i % 2 && step % 50 === 0) body.requestJump();
+          const [ox, oz] = [body.position.x - x, body.position.z - z];
+          const [side, front] = [ox * cos - oz * sin, ox * sin + oz * cos];
+          entered ||= side > west && side < east && front > north && front < south && body.position.y < 5;
+        });
+        tries++;
+        if (entered) return { failed: `${model} entered from ${Math.round((angle * 180) / Math.PI)} degrees, height ${body.position.y.toFixed(1)}` };
+      }
+    }
+    return { tries };
+  });
+  assert.ok(!result.failed, result.failed);
+  return `${result.tries} tries`;
+});
+
+await check('ten minutes of random running in the village never ends inside a wall', async () => {
+  const result = await page.evaluate(() => {
+    const { body, collision, stream, village, random } = __game;
+    const worst = { inside: 0, crossed: 0, under: 0, leap: 0 };
+    let stuck = 0;
+    for (let walk = 0; walk < 150; walk++) {
+      let [x, z] = [0, 0];
+      do [x, z] = [village.VILLAGE.x + (random() * 2 - 1) * 34, village.VILLAGE.z + (random() * 2 - 1) * 34];
+      while (village.insideBuilding(x, z, 1) || village.nearDecoration(x, z, 0.5));
+      body.place(x, z);
+      stream.settle(body.position);
+      collision.resolve(body.position, 0.38);
+      for (let leg = 0; leg < 4; leg++) {
+        const turn = random() * 7;
+        __game.run(1, Math.cos(turn), Math.sin(turn), () => {
+          if (random() < 0.03) body.requestJump();
+          const { position, previous } = body;
+          const chest = ({ x: px, y, z: pz }) => ({ x: px, y: y + 1, z: pz });
+          // A surface between two steps means that something was walked through.
+          // Jumping through leaves is fine, so spots under trees do not count.
+          const underTree = village.PLANTS.some(([, kind, tx, tz]) => kind === 'tree' && Math.hypot(tx - position.x, tz - position.z) < 4);
+          if (!underTree && village.insideBuilding(position.x, position.z, 1) && collision.clearFraction(chest(previous), chest(position)) < 1) worst.crossed++;
+          worst.under = Math.max(worst.under, collision.groundAt(position.x, position.z, position.y) - position.y);
+          worst.leap = Math.max(worst.leap, Math.hypot(position.x - previous.x, position.z - previous.z));
+          const pushed = { x: position.x, y: position.y, z: position.z };
+          collision.resolve(pushed, 0.38);
+          stuck = body.grounded && Math.hypot(pushed.x - position.x, pushed.z - position.z) > 0.02 ? stuck + 1 : 0;
+          worst.inside = Math.max(worst.inside, stuck);
+        });
+      }
+    }
+    return worst;
+  });
+  assert.ok(result.crossed === 0 && result.inside <= 6 && result.under < 0.01 && result.leap < 0.25, JSON.stringify(result));
+  return `longest overlap ${result.inside} steps of 1/60 s`;
+});
+
+await check('the steps of the raised houses can be climbed without jumping', async () => {
+  const result = await page.evaluate(() => {
+    const { body, stream, village } = __game;
+    const heights = [];
+    for (const { model, x, z, turn } of village.BUILDINGS) {
+      const steps = village.STEPS[model];
+      if (!steps) continue;
+      const [left, right, front, back] = steps;
+      const [sin, cos] = [Math.sin(turn), Math.cos(turn)];
+      const spot = (side, forward) => [x + cos * side + sin * forward, z - sin * side + cos * forward];
+      const middle = (left + right) / 2;
+      const ground = spot(middle, front + 2);
+      body.place(...ground);
+      stream.settle(body.position);
+      const from = body.position.y;
+      const [tx, tz] = spot(middle, back - 1);
+      const length = Math.hypot(tx - ground[0], tz - ground[1]);
+      const way = [(tx - ground[0]) / length, (tz - ground[1]) / length];
+      __game.run(2, ...way);
+      const up = body.position.y - from;
+      __game.run(2.5, -way[0], -way[1]);
+      heights.push({ model, up, down: body.position.y - from });
+    }
+    return heights;
+  });
+  for (const { model, up, down } of result) assert.ok(up > 1.55 && Math.abs(down) < 0.3, `${model}: up ${up.toFixed(2)}, down ${down.toFixed(2)}`);
+  return `${result.length} doors, ${result[0].up.toFixed(1)} units up`;
+});
+
+await check('the camera stays out of the houses', async () => {
+  const result = await page.evaluate(() => {
+    const { body, view, collision, stream, village, random } = __game;
+    let blocked = 0;
+    for (let i = 0; i < 2000; i++) {
+      if (i % 20 === 0) {
+        const { x, z, size } = village.BUILDINGS[(i / 20) % village.BUILDINGS.length];
+        const angle = random() * 7;
+        const reach = Math.max(size[0], size[1]) * 0.5 + 1.4 + random() * 2;
+        body.place(x + Math.cos(angle) * reach, z + Math.sin(angle) * reach);
+        stream.settle(body.position);
+        collision.resolve(body.position, 0.38);
+        for (let settle = 0; settle < 90; settle++) view.update(1 / 30, body.position);
+      }
+      view.rotate((random() - 0.5) * 2, (random() - 0.5) * 1.2);
+      view.update(1 / 30, body.position);
+      if (collision.clearFraction({ x: body.position.x, y: body.position.y + 1.5, z: body.position.z }, view.camera.position) < 0.97) blocked++;
+    }
+    return blocked;
+  });
+  assert.ok(result <= 20, `blocked ${result} of 2000`);
+  return `view blocked ${result} of 2000 times`;
+});
+
+await check('distant buildings use light models', async () => {
+  const result = await page.evaluate(() => {
+    const { body, stream, village } = __game;
+    const count = () => {
+      let [full, light] = [0, 0];
+      for (const mesh of stream.group.children) {
+        if (mesh.material !== __game.villageMaterial || !mesh.visible) continue;
+        if (mesh.castShadow) full += mesh.geometry.index.count / 3;
+        else light += mesh.geometry.index.count / 3;
+      }
+      return { full, light };
+    };
+    const at = (x, z) => { body.place(x, z); stream.settle(body.position); return count(); };
+    return { away: at(40, -40), outside: at(-36, 22), inside: at(village.VILLAGE.x, village.VILLAGE.z + 6) };
+  });
+  assert.ok(result.inside.full > 15_000, JSON.stringify(result));
+  assert.ok(result.outside.full < 2_500 && result.outside.light > 2_000 && result.outside.light < 9_000, JSON.stringify(result));
+  assert.ok(result.away.full + result.away.light === 0, JSON.stringify(result));
+  return `${result.inside.full} triangles in the square, ${result.outside.full + result.outside.light} seen from the road, none from far away`;
+});
+
+await check('the village stays within the drawing budget', async () => {
+  const spots = await page.evaluate(() => {
+    const { VILLAGE, insideBuilding } = __game.village;
+    const list = [];
+    for (let dx = -36; dx <= 36; dx += 9) for (let dz = -36; dz <= 36; dz += 9) if (!insideBuilding(VILLAGE.x + dx, VILLAGE.z + dz, 0.5)) list.push([VILLAGE.x + dx, VILLAGE.z + dz]);
+    return list;
+  });
+  return checkBudget(spots);
 });
 
 section = 'end';

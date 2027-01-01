@@ -20,6 +20,16 @@
       "bytes": 113384,
       "hash": "43adfc1eaf"
     },
+    "village": {
+      "file": "environments/village/village.glb",
+      "bytes": 898896,
+      "hash": "c5051b2d39"
+    },
+    "village-light": {
+      "file": "environments/village/village-light.glb",
+      "bytes": 588348,
+      "hash": "8503c32b21"
+    },
     "forest-light": {
       "file": "environments/forest/forest-light.glb",
       "bytes": 274356,

@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { noise } from './random.js';
+import { SQUARE } from './village-plan.js';
 import {
   CAVE_HILL, CLEARING_RADIUS, PLACES, POOL, VIEWPOINT, WORLD_HALF,
-  clearingPathDistance, mix, naturalRim, rimDistance, rimSide, riverDepth, riverDistance, riverLevel, roadDistance, smoothstep,
+  clearingPathDistance, mix, naturalRim, rimDistance, rimSide, riverDepth, riverDistance, riverLevel, roadDistance, smoothstep, squareDistance,
 } from './world-map.js';
 
 export const CHUNK_SIZE = 20;
@@ -107,6 +108,7 @@ const COLORS = {
   soil: new THREE.Color('#b58a5b'),
   rock: new THREE.Color('#7c8077'),
   darkRock: new THREE.Color('#5d6460'),
+  paving: new THREE.Color('#a99d8b'),
   gravel: new THREE.Color('#a39c80'),
 };
 
@@ -122,7 +124,11 @@ function paint(x, z, normal, color) {
   stone.copy(COLORS.rock).lerp(COLORS.darkRock, layer * cliff);
   color.lerp(stone, 1 - smoothstep(0.64, 0.8, normal.y));
   const ragged = pathDistance(x, z) + (noise(x * 0.8, z * 0.8 + 9) - 0.5) * 0.9;
-  return color.lerp(COLORS.soil, (1 - smoothstep(0.9, 1.8, ragged)) * smoothstep(3.5, 6, river));
+  color.lerp(COLORS.soil, (1 - smoothstep(0.9, 1.8, ragged)) * smoothstep(3.5, 6, river));
+  const square = squareDistance(x, z);
+  if (square > SQUARE + 2) return color;
+  const worn = noise(x * 0.9 + 4, z * 0.9);
+  return color.lerp(COLORS.paving, (1 - smoothstep(SQUARE - 2.2, SQUARE - 0.4, square + worn)) * (0.7 + worn * 0.3));
 }
 
 /** The visible ground of one chunk. Chunks at the border are cut off at the end of the world. */

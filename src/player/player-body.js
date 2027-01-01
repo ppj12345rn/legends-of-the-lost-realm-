@@ -142,7 +142,7 @@ export class PlayerBody {
       return;
     }
     velocity.y = Math.max(velocity.y - MOVE.gravity * step, -MOVE.maxFall);
-    if (velocity.y > 0 && position.y + HEIGHT + velocity.y * step > this.#collision.ceilingAt(position.x, position.z, position.y)) velocity.y = 0;
+    if (velocity.y > 0 && position.y + HEIGHT + velocity.y * step > this.#collision.ceilingAt(position.x, position.z, position.y, MOVE.radius)) velocity.y = 0;
     position.y += velocity.y * step;
     if (velocity.y <= 0) this.#rising = false;
     this.grounded = velocity.y <= 0 && position.y <= ground;

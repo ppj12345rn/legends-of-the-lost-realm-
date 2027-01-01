@@ -2,6 +2,7 @@
 // North is towards negative z. One unit is roughly half of Aeren's height.
 import { CatmullRomCurve3, Vector3 } from 'three';
 import { noise } from './random.js';
+import { LANES, SQUARE, VILLAGE } from './village-plan.js';
 
 export const WORLD_HALF = 150;
 /** The rim of the world starts here; everything inside can be explored. */
@@ -16,12 +17,12 @@ export const CLEARING_RADIUS = 25.4;
 const CLEARING_PATH = [[-25, 9], [-16, 11], [-8, 5], [0, 1], [8, -3], [13, -11], [22, -15]];
 
 const ROADS = {
-  village: [[-25, 9], [-36, 22], [-50, 44], [-66, 60], [-75, 70]],
+  village: [[-25, 9], [-36, 22], [-50, 44], [-66, 60], [-70, 65]],
   cave: [[-25, 9], [-40, 0], [-56, -22], [-70, -46], [-84, -66]],
   ruins: [[22, -15], [33, -9], [41, -1], [50, 2], [59, 5], [74, 14], [95, 25]],
   viewpoint: [[22, -15], [27, -34], [14, -58], [-8, -84]],
   waterfall: [[-8, -84], [14, -94], [34, -91], [47, -87]],
-  grove: [[-75, 70], [-48, 75], [-18, 77], [18, 84], [48, 100], [80, 98]],
+  grove: [[-69, 71], [-48, 75], [-18, 77], [18, 84], [48, 100], [80, 98]],
   loop: [[80, 98], [100, 84], [106, 58], [95, 25]],
 };
 
@@ -38,7 +39,8 @@ export const POOL = { x: 60, z: -94, radius: 7 };
 
 /** Level ground for landmarks. `clear` keeps plants away. */
 export const PLACES = {
-  village: { x: -75, z: 70, radius: 27, height: 1.6, clear: 28 },
+  village: { ...VILLAGE, radius: 34, height: 1.6, clear: 35 },
+  mill: { x: VILLAGE.x - 34, z: VILLAGE.z - 4, radius: 10, height: 1.6, clear: 14 },
   ruins: { x: 95, z: 25, radius: 17, height: 4.2, clear: 15 },
   grove: { x: 80, z: 98, radius: 11, height: 1.2, clear: 9 },
   cave: { x: -86, z: -68, radius: 8, height: 2.5, clear: 9 },
@@ -126,11 +128,15 @@ function bilinear(grid, x, z) {
 export const roadPoints = Object.fromEntries(Object.entries(ROADS).map(([name, points]) => [name, curve(points, 40)]));
 const roads = new DistanceMap();
 for (const points of Object.values(roadPoints)) roads.draw(points, 12);
+for (const lane of LANES) roads.draw(curve(lane, 12), 12);
+
+/** Distance to the middle of the village square. */
+export const squareDistance = (x, z) => Math.hypot(x - VILLAGE.x, z - VILLAGE.z);
 export const riverPoints = curve(RIVER, 240);
 const river = new DistanceMap().draw(riverPoints, 30);
 
-/** Distance to the nearest new road. At most 12 is exact. */
-export const roadDistance = (x, z) => roads.distance(x, z);
+/** Distance to the nearest new road, lane or the village square. At most 12 is exact. */
+export const roadDistance = (x, z) => Math.min(roads.distance(x, z), Math.max(squareDistance(x, z) - SQUARE + 1, 0));
 /** Distance to the middle of the river. The pool under the waterfall counts as river. */
 export const riverDistance = (x, z) =>
   Math.min(river.distance(x, z), Math.max(Math.hypot(x - POOL.x, z - POOL.z) - POOL.radius, 0));

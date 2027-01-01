@@ -9,12 +9,17 @@ export class ModelKit {
     scene.updateMatrixWorld(true);
     scene.traverse((node) => {
       if (!node.isMesh) return;
-      this.#models.set(node.name, { geometry: node.geometry.clone().applyMatrix4(node.matrixWorld), map: node.material.map });
+      this.#models.set(node.name, { geometry: node.geometry.clone().applyMatrix4(node.matrixWorld), map: node.material.map, origin: new THREE.Vector3().setFromMatrixPosition(node.matrixWorld) });
     });
   }
 
   geometry(name) {
     return this.#models.get(name).geometry.clone();
+  }
+
+  /** The point a part turns around. */
+  origin(name) {
+    return this.#models.get(name).origin.clone();
   }
 
   material(name) {

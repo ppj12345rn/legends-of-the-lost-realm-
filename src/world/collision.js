@@ -32,6 +32,11 @@ export class Collision {
         this.#keep({ kind, triangles, bounds: boundsOf(triangles) }, added);
         continue;
       }
+      // Buildings have walls, so the body is kept out of every surface beside it.
+      if (kind === 'building') {
+        this.#keep({ kind, triangles, buckets: sortIntoBuckets(triangles), bounds: boundsOf(triangles) }, added);
+        continue;
+      }
       const base = Math.min(...everyNth(triangles, 1));
       const limit = base + (kind === 'tree' ? 1.2 : 2.4);
       const points = [];
@@ -93,14 +98,19 @@ export class Collision {
     return ground;
   }
 
-  /** Lowest part of a structure above the head side of the player, such as the underside of a bridge. */
-  ceilingAt(x, z, feet) {
+  /** Lowest part of a building or bridge above someone this wide, such as a roof edge. */
+  ceilingAt(x, z, feet, radius) {
     let ceiling = Infinity;
-    for (const solid of this.#near(x, z, x, z)) {
-      if (solid.kind !== 'structure') continue;
-      eachHeight(solid, x, z, (height) => {
+    for (const solid of this.#near(x - radius, z - radius, x + radius, z + radius)) {
+      if (!isExact(solid)) continue;
+      const check = (height) => {
         if (height > feet + STEP_UP) ceiling = Math.min(ceiling, height);
-      });
+      };
+      eachHeight(solid, x, z, check);
+      for (let i = 0; i < 8; i++) {
+        const angle = (i / 8) * Math.PI * 2;
+        eachHeight(solid, x + Math.cos(angle) * radius, z + Math.sin(angle) * radius, check);
+      }
     }
     return ceiling;
   }
@@ -119,7 +129,8 @@ export class Collision {
           if (previous) stopAt(position, previous, radius * 0.75, (x, z) => blocksBody(solid, x, z, position.y));
           continue;
         }
-        const contact = nearestEdge(solid.outline, position.x, position.z);
+        const contact = solid.outline ? nearestEdge(solid.outline, position.x, position.z) : nearestWall(solid, position, radius);
+        if (!contact) continue;
         const depth = contact.inside ? radius + contact.distance : radius - contact.distance;
         if (depth <= 1e-5) continue;
         const push = Math.min(depth, left);
@@ -165,6 +176,72 @@ export class Collision {
     }
     return nearest;
   }
+}
+
+/** Structures and buildings can be walked on and under exactly as they look. */
+const isExact = ({ kind }) => kind === 'structure' || kind === 'building';
+
+const bucketKey = (ix, iz) => ix * 4096 + iz;
+
+/** Lists the triangles over each square unit, so that a detailed building is as quick to check as a rock. */
+function sortIntoBuckets(triangles) {
+  const buckets = new Map();
+  for (let i = 0; i < triangles.length; i += 9) {
+    const xs = [triangles[i], triangles[i + 3], triangles[i + 6]];
+    const zs = [triangles[i + 2], triangles[i + 5], triangles[i + 8]];
+    for (let ix = Math.floor(Math.min(...xs)); ix <= Math.floor(Math.max(...xs)); ix++) {
+      for (let iz = Math.floor(Math.min(...zs)); iz <= Math.floor(Math.max(...zs)); iz++) {
+        const key = bucketKey(ix, iz);
+        if (!buckets.has(key)) buckets.set(key, []);
+        buckets.get(key).push(i);
+      }
+    }
+  }
+  return buckets;
+}
+
+/** The nearest surface between the knees and the head of someone at `position`, or null. */
+function nearestWall({ triangles, buckets }, { x, y, z }, radius) {
+  let best = null;
+  for (let ix = Math.floor(x - radius); ix <= Math.floor(x + radius); ix++) {
+    for (let iz = Math.floor(z - radius); iz <= Math.floor(z + radius); iz++) {
+      for (const i of buckets.get(bucketKey(ix, iz)) ?? []) {
+        const low = Math.min(triangles[i + 1], triangles[i + 4], triangles[i + 7]);
+        const high = Math.max(triangles[i + 1], triangles[i + 4], triangles[i + 7]);
+        if (high <= y + STEP_UP || low >= y + BODY_HEIGHT) continue;
+        const points = cut(cut([0, 3, 6].map((k) => [triangles[i + k], triangles[i + k + 1], triangles[i + k + 2]]), y + STEP_UP, 1), y + BODY_HEIGHT, -1);
+        for (let k = 0; k < points.length; k++) {
+          const [ax, , az] = points[k];
+          const [bx, , bz] = points[(k + 1) % points.length];
+          const [ex, ez] = [bx - ax, bz - az];
+          const length = ex * ex + ez * ez;
+          const t = length > 1e-12 ? Math.min(Math.max(((x - ax) * ex + (z - az) * ez) / length, 0), 1) : 0;
+          const [px, pz] = [ax + ex * t, az + ez * t];
+          const distance = Math.hypot(x - px, z - pz);
+          if (distance < radius && distance > 1e-6 && distance < (best?.distance ?? Infinity)) {
+            best = { inside: false, distance, x: px, z: pz, nx: (x - px) / distance, nz: (z - pz) / distance };
+          }
+        }
+      }
+    }
+  }
+  return best;
+}
+
+/** The part of a flat shape above (`side` 1) or below (-1) a height. */
+function cut(points, height, side) {
+  const kept = [];
+  for (let i = 0; i < points.length; i++) {
+    const a = points[i];
+    const b = points[(i + 1) % points.length];
+    const [da, db] = [(a[1] - height) * side, (b[1] - height) * side];
+    if (da >= 0) kept.push(a);
+    if (da * db < 0) {
+      const t = da / (da - db);
+      kept.push([a[0] + (b[0] - a[0]) * t, height, a[2] + (b[2] - a[2]) * t]);
+    }
+  }
+  return kept;
 }
 
 /** True when a structure has a part between the knees and the head. */
@@ -272,15 +349,19 @@ function nearestEdge(outline, x, z) {
 function topAt(solid, x, z, limit = Infinity) {
   let top = -Infinity;
   eachHeight(solid, x, z, (height) => {
-    if (height > top && (solid.kind !== 'structure' || height <= limit)) top = height;
+    if (height > top && (!isExact(solid) || height <= limit)) top = height;
   });
   return top;
 }
 
 /** Calls `visit` with the height of every surface above or below a spot. */
-function eachHeight({ triangles, bounds }, x, z, visit) {
+function eachHeight({ triangles, bounds, buckets }, x, z, visit) {
   if (x < bounds.minX || x > bounds.maxX || z < bounds.minZ || z > bounds.maxZ) return;
-  for (let i = 0; i < triangles.length; i += 9) {
+  const nearby = buckets?.get(bucketKey(Math.floor(x), Math.floor(z)));
+  if (buckets && !nearby) return;
+  const count = nearby ? nearby.length : triangles.length / 9;
+  for (let n = 0; n < count; n++) {
+    const i = nearby ? nearby[n] : n * 9;
     const ax = triangles[i], az = triangles[i + 2];
     const bx = triangles[i + 3] - ax, bz = triangles[i + 5] - az;
     const cx = triangles[i + 6] - ax, cz = triangles[i + 8] - az;

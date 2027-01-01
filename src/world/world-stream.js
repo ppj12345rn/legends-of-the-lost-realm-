@@ -6,7 +6,7 @@ import { WORLD_HALF } from './world-map.js';
 const FIRST = Math.floor(-WORLD_HALF / CHUNK_SIZE);
 const LAST = Math.ceil(WORLD_HALF / CHUNK_SIZE) - 1;
 /** Full models and collision exist within this distance. */
-const NEAR = 27;
+const NEAR = 25;
 /** This close, chunks are finished at once, whatever it costs, so nobody walks into nothing. */
 const ESSENTIAL = 12;
 /** Chunks are kept a little longer than needed, so walking back and forth does not rebuild them. */
@@ -20,15 +20,17 @@ export class WorldStream {
   #chunks = new Map();
   #queue = [];
   #props;
+  #village;
   #collision;
   #ground = new THREE.MeshLambertMaterial({ vertexColors: true });
   #view = 70;
   #grass = true;
   #checked = { x: Infinity, z: Infinity };
 
-  constructor(forest, lightForest, collision) {
+  constructor(forest, lightForest, village, collision) {
     this.group.name = 'World';
     this.#props = new Props(forest, lightForest);
+    this.#village = village;
     this.#collision = collision;
   }
 
@@ -99,7 +101,7 @@ export class WorldStream {
       this.#chunks.set(key, chunk);
       chunk.ground = this.#add(createGround(cx, cz), this.#ground);
       // Chunks that start near skip the light version until the player walks away.
-      if (!near) chunk.far = this.#add(this.#props.far(cx, cz), this.#props.material);
+      if (!near) this.#addFar(chunk);
     }
     if (near) {
       const { standing, grass, solids } = this.#props.near(cx, cz);
@@ -108,8 +110,11 @@ export class WorldStream {
       if (chunk.standing) chunk.standing.castShadow = true;
       chunk.grass = this.#add(grass, this.#props.material);
       if (chunk.grass) chunk.grass.visible = this.#grass;
-      if (chunk.far) chunk.far.visible = false;
-      this.#collision.add(key, solids);
+      const town = this.#village.near(cx, cz);
+      chunk.town = this.#add(town.geometry, this.#village.material);
+      if (chunk.town) chunk.town.castShadow = true;
+      for (const part of [chunk.far, chunk.farTown]) if (part) part.visible = false;
+      this.#collision.add(key, [...solids, ...town.solids]);
     }
     this.stats.built++;
     this.stats.slowest = Math.max(this.stats.slowest, performance.now() - started);
@@ -125,15 +130,20 @@ export class WorldStream {
   }
 
   #removeNear(chunk) {
-    this.#discard(chunk, 'standing', 'grass');
+    this.#discard(chunk, 'standing', 'grass', 'town');
     this.#collision.remove(chunk.key);
     chunk.near = false;
-    chunk.far ??= this.#add(this.#props.far(chunk.cx, chunk.cz), this.#props.material);
-    if (chunk.far) chunk.far.visible = true;
+    if (!chunk.far && !chunk.farTown) this.#addFar(chunk);
+    for (const part of [chunk.far, chunk.farTown]) if (part) part.visible = true;
+  }
+
+  #addFar(chunk) {
+    chunk.far = this.#add(this.#props.far(chunk.cx, chunk.cz), this.#props.material);
+    chunk.farTown = this.#add(this.#village.far(chunk.cx, chunk.cz), this.#village.material);
   }
 
   #remove(chunk) {
-    this.#discard(chunk, 'ground', 'far', 'standing', 'grass');
+    this.#discard(chunk, 'ground', 'far', 'farTown', 'standing', 'grass', 'town');
     if (chunk.near) this.#collision.remove(chunk.key);
     this.#chunks.delete(chunk.key);
     this.stats.removed++;

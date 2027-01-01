@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { layoutFor } from '../src/world/forest-layout.js';
+import { BUILDINGS, DECORATIONS, insideBuilding } from '../src/world/village-plan.js';
 import { heightAt } from '../src/world/terrain.js';
 import { naturalRim, riverDistance, roadDistance, roadPoints } from '../src/world/world-map.js';
 
@@ -39,6 +40,21 @@ test('nothing solid stands in the river or overlaps', () => {
   for (let i = 0; i < trees.length; i++) {
     for (let k = i + 1; k < trees.length && trees[k].x - trees[i].x < 1.9; k++) assert.ok(Math.hypot(trees[k].x - trees[i].x, trees[k].z - trees[i].z) >= 1.9);
   }
+});
+
+test('Willowbrook has the approved buildings, apart from each other and off the paths', () => {
+  const count = (name) => BUILDINGS.filter(({ model }) => model.includes(name)).length;
+  assert.deepEqual(['home_A_blue', 'home_B_blue', 'tavern_yellow', 'market_yellow', 'blacksmith', 'windmill', 'well'].map(count), [3, 2, 1, 1, 1, 1, 1]);
+  for (const building of BUILDINGS) {
+    assert.equal(building.scale, 8);
+    for (const other of BUILDINGS) {
+      if (other === building) continue;
+      const apart = Math.hypot(building.x - other.x, building.z - other.z);
+      assert.ok(apart > (Math.max(...building.size) + Math.max(...other.size)) / 2, `${building.model} and ${other.model} are too close`);
+    }
+  }
+  for (const { model, x, z } of solid) assert.ok(!insideBuilding(x, z, 0.8), `${model} stands in a building`);
+  for (const { model, x, z } of DECORATIONS) assert.ok(!insideBuilding(x, z), `${model} stands in a building`);
 });
 
 test('a chunk is the same every time', () => assert.deepEqual(layoutFor(3, -4), layoutFor(3, -4)));

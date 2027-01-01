@@ -1,6 +1,7 @@
 import { Vector3 } from 'three';
 import { createRandom, noise } from './random.js';
 import { CHUNK_SIZE, normalAt } from './terrain.js';
+import { PLANTS, insideBuilding, nearDecoration } from './village-plan.js';
 import { PLACES, VIEWPOINT, WORLD_HALF, clearingPathDistance, naturalRim, rimSide, riverDistance, roadDistance, smoothstep } from './world-map.js';
 
 
@@ -88,7 +89,10 @@ export function layoutFor(cx, cz) {
   for (let i = 0; i < GRASS_PER_CHUNK; i++) {
     const x = (cx + random()) * CHUNK_SIZE;
     const z = (cz + random()) * CHUNK_SIZE;
-    if (roadDistance(x, z) > 1.7 && riverDistance(x, z) > 7.5 && naturalRim(x, z) < 1) add(WILD_GRASS, 'grass', x, z, 0.8, 1.3);
+    if (roadDistance(x, z) > 1.7 && riverDistance(x, z) > 7.5 && naturalRim(x, z) < 1 && !insideBuilding(x, z, 0.3)) add(WILD_GRASS, 'grass', x, z, 0.8, 1.3);
+  }
+  for (const [model, kind, x, z, turn, scale] of PLANTS) {
+    if (Math.floor(x / CHUNK_SIZE) === cx && Math.floor(z / CHUNK_SIZE) === cz) props.push({ model: `${model}_Color1`, kind, x, z, turn, scale });
   }
   return props;
 }
@@ -110,6 +114,7 @@ function choose(x, z, pick) {
   if (river < 11) return pick < 0.2 ? 'rock' : pick < 0.4 ? 'bush' : null;
   if (roadDistance(x, z) < 3.6) return null;
   for (const place of Object.values(PLACES)) if (Math.hypot(x - place.x, z - place.z) < place.clear) return null;
+  if (nearDecoration(x, z, 1.8) || insideBuilding(x, z, 2)) return null;
   if (Math.hypot(x - VIEWPOINT.x, z - VIEWPOINT.z) < 9) return null;
   if (normalAt(x, z, up).y < 0.72) return pick < 0.3 ? 'rock' : null;
 

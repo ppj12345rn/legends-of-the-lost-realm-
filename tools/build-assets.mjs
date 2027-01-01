@@ -5,7 +5,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Document, NodeIO } from '@gltf-transform/core';
-import { copyToDocument, dedup, joinPrimitives, mergeDocuments, prune, resample, simplify, unpartition, weld } from '@gltf-transform/functions';
+import { copyToDocument, dedup, joinPrimitives, mergeDocuments, normals, prune, resample, simplify, unpartition, weld } from '@gltf-transform/functions';
 import { MeshoptSimplifier } from 'meshoptimizer';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -124,6 +124,13 @@ const RIVERSIDE = [
   'dungeon/floor_wood_large', 'dungeon/floor_wood_large_dark',
 ];
 
+/** Willowbrook. Its texture is the one in the riverside kit, so it is not stored again. */
+const VILLAGE = [
+  'building_home_A_blue', 'building_home_B_blue', 'building_tavern_yellow', 'building_market_yellow',
+  'building_blacksmith_blue', 'building_windmill_blue', 'building_well_blue', 'building_grain', 'fence_wood_straight',
+  'barrel', 'crate_A_big', 'crate_B_small', 'crate_open', 'sack', 'wheelbarrow', 'bucket_water', 'resource_lumber', 'pallet',
+].map((name) => `hexagon/${name}`);
+
 const buildForest = () => buildKit('Forest', FOREST.map((name) => `forest/models/${name}`));
 const buildRiverside = () => buildKit('Riverside', RIVERSIDE);
 
@@ -142,6 +149,38 @@ async function buildKit(title, names) {
   }
   document.getRoot().setDefaultScene(scene);
   return finish(document);
+}
+
+async function buildVillage() {
+  const document = await io.readBinary(await buildKit('Village', VILLAGE));
+  for (const texture of document.getRoot().listTextures()) texture.dispose();
+  await document.transform(dedup(), prune({ keepLeaves: true, keepAttributes: true }), unpartition());
+  return io.writeBinary(document);
+}
+
+async function buildLightVillage() {
+  await MeshoptSimplifier.ready;
+  const document = await io.readBinary(await buildVillage());
+  const meshes = document.getRoot().listMeshes();
+  const primitives = meshes.flatMap((mesh) => mesh.listPrimitives());
+  // The houses are simple already, and lose their white walls when they get simpler.
+  const houses = new Set(meshes.filter((mesh) => /home/.test(mesh.getName())).flatMap((mesh) => mesh.listPrimitives()));
+  // Every hard edge splits the surface. Without the normals, parts can be joined and simplified as a whole.
+  for (const primitive of primitives) primitive.setAttribute('NORMAL', null);
+  await document.transform(weld());
+  for (const primitive of primitives) {
+    const indices = primitive.getIndices();
+    const positions = primitive.getAttribute('POSITION').getArray();
+    // The texture is a palette, so keeping its coordinates keeps the colors.
+    const colors = primitive.getAttribute('TEXCOORD_0').getArray();
+    const [fewer] = MeshoptSimplifier.simplifyWithAttributes(
+      new Uint32Array(indices.getArray()), positions, 3, colors, 2, [4, 4], null, Math.ceil((indices.getCount() / 3) * (houses.has(primitive) ? 0.5 : 0.33)) * 3, 0.06, houses.has(primitive) ? ['Prune'] : ['Permissive', 'Prune'],
+    );
+    indices.setArray(new Uint16Array(fewer));
+  }
+  // Flat faces look like the originals again.
+  await document.transform(normals({ overwrite: true }), weld(), dedup(), prune({ keepLeaves: true, keepAttributes: true }), unpartition());
+  return io.writeBinary(document);
 }
 
 /** The same plants and rocks with far fewer triangles, for the distance. */
@@ -166,6 +205,8 @@ const builds = {
   'aeren-animations': ['animations/aeren.glb', buildAnimations],
   forest: ['environments/forest/forest.glb', buildForest],
   riverside: ['environments/river/riverside.glb', buildRiverside],
+  village: ['environments/village/village.glb', buildVillage],
+  'village-light': ['environments/village/village-light.glb', buildLightVillage],
   'forest-light': ['environments/forest/forest-light.glb', buildLightForest],
 };
 

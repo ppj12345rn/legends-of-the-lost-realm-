@@ -2,7 +2,7 @@
 
 An original 3D fantasy adventure for iPhone Safari, built with Three.js and Vite.
 
-**Status:** Phase 2, milestone 2. Aeren can explore a 300 by 300 Emerald Forest with a river, waterfalls and bridges. The village, caves and ruins follow.
+**Status:** Phase 2, milestone 3. Aeren can explore a 300 by 300 Emerald Forest with a river, waterfalls, bridges and the village of Willowbrook. Caves and ruins follow.
 
 | Input | Touch | Computer |
 | --- | --- | --- |
