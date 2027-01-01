@@ -1,7 +1,7 @@
 // What stands in the caves and ruins. Plain lists, so places are easy to change.
 // [model, x, z, { y, turn, scale, solid }]. `y` is a height in the world, or left out to rest on the ground.
 
-import { CHESTS, LEVER, TORCHES } from '../interaction/objects-plan.js';
+import { ALTAR, CHESTS, LEVER, TORCHES } from '../interaction/objects-plan.js';
 
 /** Level of the courtyard and of the room under it. */
 const COURT = 4.2;
@@ -58,11 +58,14 @@ const RUINS = [
   ['pillar', 89, 20, { y: COURT, solid: 'wall' }], ['pillar', 95, 20, { y: COURT, scale: [1, 0.42, 1], solid: 'wall' }],
   ['pillar', 89, 30, { y: COURT, scale: [1, 0.55, 1], solid: 'wall' }], ['pillar', 95, 30, { y: COURT, solid: 'wall' }],
   ['rubble_half', 91, 32.2, { y: COURT, turn: 2.3, scale: 0.32, solid: 'wall' }],
-  ['column', 92, 25, { y: COURT, scale: 1.25, solid: 'wall' }],
+  ['column', ALTAR.x, ALTAR.z, { y: COURT, scale: 1.25, solid: 'wall' }],
   ['barrel_large', 85.3, 14.6, { y: COURT + 0.1, solid: 'wall' }], ['box_large', 104.9, 15, { y: COURT + 0.1, turn: 0.3, solid: 'wall' }],
   // The foot of the lever, and torches that wait to be lit. What moves or burns is added by gate.js and torches.js.
   ['column', LEVER.x, LEVER.z, { scale: [1, 0.72, 1], solid: 'wall' }],
   ...TORCHES.map(({ x, z }) => ['torch', x, z, { lift: 0.6, scale: 1.45, solid: 'wall' }]),
+  // Two low steps under the altar.
+  ['floor_tile_large', ALTAR.x, ALTAR.z, { y: COURT + 0.17, scale: 1.05, solid: 'slab' }],
+  ['floor_tile_large', ALTAR.x, ALTAR.z, { y: COURT + 0.32, turn: Math.PI / 4, scale: 0.85, solid: 'slab' }],
   ...tiles,
 ];
 

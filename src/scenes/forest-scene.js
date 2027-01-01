@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ThirdPersonCamera } from '../camera/third-person-camera.js';
+import { Altar } from '../interaction/altar.js';
 import { Chests } from '../interaction/chests.js';
 import { Gate } from '../interaction/gate.js';
 import { Interactions } from '../interaction/interactions.js';
@@ -55,7 +56,8 @@ export function createForestScene([aeren, animations, forest, lightForest, river
   const chests = new Chests({ sites, collision, interactions, onMessage });
   const gate = new Gate({ sites, collision, interactions, onMessage });
   const torches = new Torches({ sites, interactions });
-  scene.add(signs.group, chests.group, gate.group, torches.group);
+  const altar = new Altar({ collision, interactions });
+  scene.add(altar.group, signs.group, chests.group, gate.group, torches.group);
   const model = new PlayerModel(aeren, animations);
   scene.add(model.root);
   const view = new ThirdPersonCamera(collision, body.position);
@@ -104,6 +106,7 @@ export function createForestScene([aeren, animations, forest, lightForest, river
     chests,
     gate,
     torches,
+    altar,
     get indoors() {
       return indoors;
     },
@@ -134,6 +137,7 @@ export function createForestScene([aeren, animations, forest, lightForest, river
       chests.update(elapsed, body.position);
       gate.update(elapsed, body.position);
       torches.update(elapsed, body.position);
+      altar.update(elapsed, body.position);
       interactions.update(elapsed);
       model.place(body, blend);
       adapt(elapsed, model.root.position);

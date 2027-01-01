@@ -1,7 +1,7 @@
 // Everything Aeren can use, and every word shown for it. Plain lists, so places and texts are easy to change.
 
 /** Words on the Action button. */
-export const LABELS = { read: 'อ่าน', close: 'ปิด', open: 'เปิด', pull: 'ดึง', light: 'จุดไฟ', douse: 'ดับไฟ' };
+export const LABELS = { read: 'อ่าน', close: 'ปิด', open: 'เปิด', pull: 'ดึง', light: 'จุดไฟ', douse: 'ดับไฟ', wake: 'ปลุกพลัง' };
 
 /** Short notes after something was used. */
 export const NOTES = {
@@ -28,6 +28,9 @@ export const CHESTS = [
 /** The opening in the west wall of the ruins, and the lever beside the road in front of it. */
 export const GATE = { x: 83, z: 19, height: 4.2 };
 export const LEVER = { x: 80.8, z: 22.8 };
+
+/** The old column in the middle of the courtyard carries the Aether crystal. */
+export const ALTAR = { x: 92, y: 4.2, z: 25 };
 
 /** Around the altar in the courtyard of the ruins. */
 export const TORCHES = [

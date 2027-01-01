@@ -577,17 +577,21 @@ await check('feet do not slide, and poses never snap', async () => {
   return text;
 });
 
-/** Draws the view in six directions from every spot and fails when one is too heavy. */
+/** Draws the view in twelve directions from every spot and fails when one is too heavy. */
 async function checkBudget(spots) {
   const worst = await page.evaluate((list) => {
-    const { body, view, renderer, scene, stream, model } = __game;
+    const { body, view, renderer, scene, stream, sites, model } = __game;
     const most = { calls: 0, triangles: 0 };
-    for (const [x, z] of list) {
+    for (const [x, z, y] of list) {
       body.place(x, z);
+      if (y !== undefined) body.position.y = y;
+      body.previous.copy(body.position);
       stream.settle(body.position);
+      sites.settle(body.position);
+      view.snap(body.position);
       model.place(body, 1);
-      for (let turn = 0; turn < 6; turn++) {
-        view.rotate(Math.PI / 3, turn % 2 ? 0.1 : -0.1);
+      for (let turn = 0; turn < 12; turn++) {
+        view.rotate(Math.PI / 6, turn % 2 ? 0.1 : -0.1);
         for (let k = 0; k < 40; k++) view.update(1 / 30, body.position);
         __game.beforeRender(1, 0);
         renderer.render(scene, view.camera);
@@ -598,7 +602,7 @@ async function checkBudget(spots) {
     }
     return most;
   }, spots);
-  const text = `${worst.calls} draw calls, ${Math.round(worst.triangles / 1000)}k triangles at most, in ${spots.length * 6} views; heaviest at ${worst.where}`;
+  const text = `${worst.calls} draw calls, ${Math.round(worst.triangles / 1000)}k triangles at most, in ${spots.length * 12} views; heaviest at ${worst.where}`;
   assert.ok(worst.calls <= 100 && worst.triangles <= 150_000, text);
   return text;
 }
@@ -1691,6 +1695,62 @@ await check('torches are lit and put out without any real light', async () => {
   // One new shader for the glow on the ground is compiled once, never per torch.
   assert.ok(all[1] - report[0][1] <= 1, `${all[1] - report[0][1]} new shaders`);
   return `2 lights before and after, ${all[1] - report[0][1]} new shader`;
+});
+
+await check('the altar wakes once, with at most three more draw calls and no light', async () => {
+  const look = () => page.evaluate(() => {
+    const { altar, scene, renderer, view } = __game;
+    let lights = 0;
+    scene.traverse((node) => { if (node.isLight) lights++; });
+    const draw = () => { renderer.render(scene, view.camera); return [renderer.info.render.calls, renderer.info.render.triangles]; };
+    const all = draw();
+    altar.group.visible = false;
+    const without = draw();
+    altar.group.visible = true;
+    return { lights, calls: all[0] - without[0], triangles: all[1] - without[1], power: altar.power };
+  });
+  await standBy('altar');
+  await page.evaluate(() => { __game.view.yaw = -Math.PI / 2 - 0.4; });
+  await wait(600);
+  const asleep = await look();
+  await page.screenshot({ path: `${OUTPUT}/altar-asleep.png` });
+  await touches('touchStart', { 1: await actionAt() });
+  await touches('touchEnd', {});
+  await page.waitForFunction(() => __game.altar.power === 1, null, { timeout: 20_000 });
+  await wait(600);
+  const awake = await look();
+  await page.screenshot({ path: `${OUTPUT}/altar-awake.png` });
+  assert.ok(await page.locator('#action').isHidden(), 'can be woken twice');
+  assert.deepEqual([asleep.power, asleep.calls, awake.power, awake.lights], [0, 1, 1, 2]);
+  assert.ok(awake.calls <= 3 && awake.triangles < 1500, JSON.stringify(awake));
+  const kept = await page.evaluate(async () => {
+    await __game.settleAt(0, 0);
+    __game.stepAll(0.2);
+    const far = __game.altar.group.children.some((child) => child.visible);
+    await __game.standBy('altar');
+    return [far, __game.altar.power, __game.interactions.target];
+  });
+  assert.deepEqual(kept, [false, 1, null]);
+  return `${asleep.calls} draw call asleep, ${awake.calls} awake, ${awake.triangles} triangles`;
+});
+
+await check('with everything lit, open and awake, all places stay within the drawing budget', async () => {
+  const spots = await page.evaluate(async () => {
+    __game.loop.stop();
+    // Without the models of the ruins the result would be far too good.
+    await __game.settleAt(86, 19);
+    if (__game.sites.state !== 'ready') throw new Error('the models are missing');
+    __game.setQuality({ pixelRatio: 1.5, shadowSize: 1024, grass: true, view: 70 });
+    for (const thing of __game.interactions.all) {
+      if (/torch|chest|altar|lever/.test(thing.id) && (!thing.enabled || thing.enabled()) && thing.icon !== 'douse' && (typeof thing.icon !== 'function' || thing.icon() === 'fire')) thing.act();
+    }
+    __game.stepAll(4);
+    const beside = __game.interactions.all.map(({ x, y, z, size, front = 0 }) => [x + Math.sin(front) * (size + 0.8), z + Math.cos(front) * (size + 0.8), y]);
+    return [...beside, [76, 15], [80, 19], [86, 19], [88, 25], [95, 25], [98, 35], [97, 29], [98, 42], [92, 31], [70, 12]];
+  });
+  const state = await page.evaluate(() => [__game.torches.lit, __game.altar.power, __game.gate.isOpen]);
+  assert.deepEqual(state, [4, 1, true]);
+  return checkBudget(spots);
 });
 
 await check('walking or jumping ends the reaching at once', async () => {

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { heightAt } from '../world/terrain.js';
-import { LABELS, TORCHES } from './objects-plan.js';
+import { ALTAR, LABELS, TORCHES } from './objects-plan.js';
 
 const SHOWN = 46;
 const LIGHT_SIZE = 5.6;
@@ -23,7 +23,7 @@ export class Torches {
       interactions.add({
         id, x, z, y: heightAt(x, z),
         size: 0.4,
-        front: Math.atan2(x - 92, z - 25),
+        front: Math.atan2(x - ALTAR.x, z - ALTAR.z),
         height: 1,
         label: () => (torch.lit ? LABELS.douse : LABELS.light),
         icon: () => (torch.lit ? 'douse' : 'fire'),
@@ -54,7 +54,7 @@ export class Torches {
       }
       any ||= torch.power > 0;
     }
-    this.#pools.visible = any && Math.hypot(position.x - 92, position.z - 25) < SHOWN;
+    this.#pools.visible = any && Math.hypot(position.x - ALTAR.x, position.z - ALTAR.z) < SHOWN;
     this.#pools.material.uniforms.time.value = (this.#pools.material.uniforms.time.value + elapsed) % 100;
   }
 }
