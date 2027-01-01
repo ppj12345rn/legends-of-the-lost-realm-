@@ -18,16 +18,23 @@ const CLEARING_PATH = [[-25, 9], [-16, 11], [-8, 5], [0, 1], [8, -3], [13, -11],
 const ROADS = {
   village: [[-25, 9], [-36, 22], [-50, 44], [-66, 60], [-75, 70]],
   cave: [[-25, 9], [-40, 0], [-56, -22], [-70, -46], [-84, -66]],
-  ruins: [[22, -15], [36, -12], [50, 3], [72, 14], [95, 25]],
+  ruins: [[22, -15], [33, -9], [41, -1], [50, 2], [59, 5], [74, 14], [95, 25]],
   viewpoint: [[22, -15], [27, -34], [14, -58], [-8, -84]],
-  waterfall: [[-8, -84], [14, -94], [36, -92], [52, -88]],
+  waterfall: [[-8, -84], [14, -94], [34, -91], [47, -87]],
   grove: [[-75, 70], [-48, 75], [-18, 77], [18, 84], [48, 100], [80, 98]],
   loop: [[80, 98], [100, 84], [106, 58], [95, 25]],
 };
 
 const RIVER = [[60, -100], [67, -76], [62, -50], [51, -25], [50, 3], [44, 28], [20, 49], [-8, 61], [-19, 78], [-24, 104], [-28, 150]];
-const RIVER_TOP = 2.2;
-const RIVER_DROP = 4;
+const RIVER_TOP = 2.4;
+const RIVER_DROP = 2.6;
+/** A small waterfall on the way down, as a share of the river's length. */
+const STEP = { at: 0.2, drop: 1.7 };
+/** The river is shallow here, so the player can wade and walk under the wooden bridge. */
+const FORD = { x: -18, z: 77, radius: 17 };
+const DEEP = 1.7;
+const SHALLOW = 0.7;
+export const POOL = { x: 60, z: -94, radius: 7 };
 
 /** Level ground for landmarks. `clear` keeps plants away. */
 export const PLACES = {
@@ -35,7 +42,7 @@ export const PLACES = {
   ruins: { x: 95, z: 25, radius: 17, height: 4.2, clear: 15 },
   grove: { x: 80, z: 98, radius: 11, height: 1.2, clear: 9 },
   cave: { x: -86, z: -68, radius: 8, height: 2.5, clear: 9 },
-  pool: { x: 58, z: -92, radius: 9, height: 3.1, clear: 12 },
+  pool: { x: 60, z: -92, radius: 10, height: 3.3, clear: 14 },
 };
 export const VIEWPOINT = { x: -8, z: -84, radius: 24, height: 9 };
 /** The hill that will hold the cave. */
@@ -119,13 +126,21 @@ function bilinear(grid, x, z) {
 export const roadPoints = Object.fromEntries(Object.entries(ROADS).map(([name, points]) => [name, curve(points, 40)]));
 const roads = new DistanceMap();
 for (const points of Object.values(roadPoints)) roads.draw(points, 12);
-const river = new DistanceMap().draw(curve(RIVER, 120), 30);
+export const riverPoints = curve(RIVER, 240);
+const river = new DistanceMap().draw(riverPoints, 30);
 
 /** Distance to the nearest new road. At most 12 is exact. */
 export const roadDistance = (x, z) => roads.distance(x, z);
-export const riverDistance = (x, z) => river.distance(x, z);
-/** Height of the water surface at the nearest point of the river. */
-export const riverLevel = (x, z) => RIVER_TOP - RIVER_DROP * river.along(x, z);
+/** Distance to the middle of the river. The pool under the waterfall counts as river. */
+export const riverDistance = (x, z) =>
+  Math.min(river.distance(x, z), Math.max(Math.hypot(x - POOL.x, z - POOL.z) - POOL.radius, 0));
+/** Height of the water surface, `along` the river from 0 to 1. */
+export const levelAlong = (along) =>
+  RIVER_TOP - RIVER_DROP * along - STEP.drop * smoothstep(STEP.at - 0.004, STEP.at + 0.004, along);
+export const riverLevel = (x, z) => levelAlong(river.along(x, z));
+/** Depth in the middle of the river. */
+export const riverDepth = (x, z) =>
+  mix(SHALLOW, DEEP, smoothstep(FORD.radius - 6, FORD.radius + 6, Math.hypot(x - FORD.x, z - FORD.z)));
 
 /** Distance past the rim, as a square with round corners. Negative inside. */
 export function rimDistance(x, z) {
@@ -138,7 +153,9 @@ export function rimDistance(x, z) {
 export function naturalRim(x, z) {
   const bulge = z < 0 ? WATERFALL.depth * Math.exp(-(((x - WATERFALL.x) / WATERFALL.width) ** 2)) : 0;
   const calm = smoothstep(-60, -20, rimDistance(x, z));
-  return rimDistance(x, z) + bulge * calm + (noise(x * 0.08 + 90, z * 0.08) - 0.5) * 7;
+  // Straight and steep behind the waterfall, uneven elsewhere.
+  const rough = z < 0 ? smoothstep(5, 14, Math.abs(x - WATERFALL.x)) : 1;
+  return rimDistance(x, z) + bulge * calm + (noise(x * 0.08 + 90, z * 0.08) - 0.5) * 7 * rough;
 }
 
 /** Which natural border is nearest. */
@@ -159,8 +176,13 @@ export function keepInside(position) {
   position.z -= Math.sign(position.z) * (qz / length) * over;
 }
 
-/** Places nobody can climb out of, such as the southern gorge. The player is taken back to safe ground. */
 const GORGE_DEPTH = -7;
-export const isLost = ({ z, y }) => z > 90 && y < GORGE_DEPTH;
+/** Deeper than this, Aeren would have to swim. */
+const WADING_DEPTH = 1.05;
+/** The gorge and deep water. The player is taken back to safe ground. */
+export function isLost({ x, y, z }) {
+  if (z > 90 && y < GORGE_DEPTH) return true;
+  return riverDistance(x, z) < 8 && naturalRim(x, z) < 2 && y < riverLevel(x, z) - WADING_DEPTH;
+}
 /** Safe ground to come back to is never right at the edge. */
-export const isSafeSpot = (x, z) => naturalRim(x, z) < -3;
+export const isSafeSpot = (x, z) => naturalRim(x, z) < -3 && riverDistance(x, z) > 9;

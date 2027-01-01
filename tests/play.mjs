@@ -1,6 +1,6 @@
 // Plays the production build in Chrome at iPhone size with real multi-touch input.
 // Run "npm run build" first. Pictures go to test-output.
-// "touch" or "world" as an argument runs only that half, so both can run at the same time.
+// "touch", "world" or "water" as an argument runs only that part, so all can run at the same time.
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
@@ -8,7 +8,7 @@ import { preview } from 'vite';
 
 const OUTPUT = 'test-output';
 const part = process.argv[2] ?? 'all';
-const server = await preview({ preview: { port: part === 'world' ? 4192 : 4182 } });
+const server = await preview({ preview: { port: { world: 4192, water: 4193 }[part] ?? 4182 } });
 const browser = await chromium.launch({
   executablePath: process.env.CHROME_PATH ?? '/usr/bin/google-chrome',
   args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--no-sandbox'],
@@ -279,6 +279,7 @@ await check('20 minutes of random running and jumping never breaks collision', a
   const result = await page.evaluate(() => {
     const { body, collision, random, stream } = __game;
     let stuck = 0;
+    let { rescues } = body;
     const worst = { under: 0, inside: 0, leap: 0 };
     for (let walk = 0; walk < 300; walk++) {
       // Half in the Phase 1 clearing, half anywhere in the new world.
@@ -294,11 +295,13 @@ await check('20 minutes of random running and jumping never breaks collision', a
           worst.under = Math.max(worst.under, collision.groundAt(x, z, y) - y);
           const before = { x, y, z };
           collision.resolve(before, 0.38);
+          if (body.rescues !== rescues) stream.settle(body.position);
           // Stepping off a ledge eases Aeren out over a few steps. Staying inside longer is a failure.
           const inside = Math.hypot(before.x - x, before.z - z) > 0.02;
           stuck = body.grounded && inside ? stuck + 1 : 0;
           worst.inside = Math.max(worst.inside, stuck);
-          worst.leap = Math.max(worst.leap, Math.hypot(x - body.previous.x, z - body.previous.z));
+          if (body.rescues === rescues) worst.leap = Math.max(worst.leap, Math.hypot(x - body.previous.x, z - body.previous.z));
+          rescues = body.rescues;
         });
       }
     }
@@ -566,6 +569,167 @@ await check('the scene stays within the drawing budget', async () => {
   const text = `${worst.calls} draw calls, ${Math.round(worst.triangles / 1000)}k triangles at most, in ${worst.views} views; heaviest at ${worst.where}`;
   assert.ok(worst.calls <= 100 && worst.triangles <= 150_000, text);
   return text;
+});
+
+section = 'water';
+
+/** Walks straight between two spots given beside a bridge: `s` along it, `side` across it. */
+await page.evaluate(() => {
+  __game.beside = ({ x, z, turn }, s, side) => ({ x: x + Math.cos(turn) * s + Math.sin(turn) * side, z: z - Math.sin(turn) * s + Math.cos(turn) * side });
+  __game.standAt = ({ x, z }, feet = Infinity) => {
+    const { body, stream, collision, heightAt } = __game;
+    body.place(x, z);
+    stream.settle(body.position);
+    body.position.y = collision.groundAt(x, z, Math.min(feet, heightAt(x, z) + 6));
+    body.previous.copy(body.position);
+  };
+});
+
+await check('both bridges can be crossed in both directions, dry', async () => {
+  const result = await page.evaluate(() => {
+    const { body, map, beside, standAt } = __game;
+    const report = {};
+    for (const [name, bridge] of Object.entries(map.CROSSINGS)) {
+      for (const way of [-1, 1]) {
+        for (const lane of [-0.8, 0, 0.8]) {
+          standAt(beside(bridge, way * 17, lane));
+          const goal = beside(bridge, -way * 17, lane);
+          const { rescues } = body;
+          let [wet, top] = [0, -99];
+          for (let i = 0; i < 900; i++) {
+            const [dx, dz] = [goal.x - body.position.x, goal.z - body.position.z];
+            const distance = Math.hypot(dx, dz);
+            if (distance < 0.5) break;
+            __game.run(1 / 60, dx / distance, dz / distance);
+            wet = Math.max(wet, body.depth);
+            top = Math.max(top, body.position.y - bridge.level);
+          }
+          const left = Math.hypot(goal.x - body.position.x, goal.z - body.position.z);
+          if (left > 0.6 || wet > 0 || body.rescues !== rescues) return { failed: `${name}, way ${way}, lane ${lane}: ${left.toFixed(1)} left, depth ${wet.toFixed(2)}` };
+          report[name] = top;
+        }
+      }
+    }
+    return report;
+  });
+  assert.ok(!result.failed, result.failed);
+  return `decks ${result.stone.toFixed(1)} and ${result.wood.toFixed(1)} units above the water`;
+});
+
+await check('railings hold, and the wooden bridge can be walked under', async () => {
+  const result = await page.evaluate(() => {
+    const { body, map, beside, standAt } = __game;
+    for (const [name, bridge] of Object.entries(map.CROSSINGS)) {
+      for (const s of [-6, -3, 0, 3, 6]) {
+        for (const way of [-1, 1]) {
+          standAt(beside(bridge, s, 0));
+          const end = beside(bridge, s, way);
+          const start = beside(bridge, s, 0);
+          __game.run(3, end.x - start.x, end.z - start.z);
+          if (body.position.y < bridge.level + 0.8) return { failed: `fell off the ${name} bridge at ${s}` };
+        }
+      }
+    }
+    const { wood } = map.CROSSINGS;
+    let highest = -99;
+    for (const way of [-1, 1]) {
+      for (const lane of [-2, 2]) {
+        standAt(beside(wood, lane, way * 9));
+        const { rescues } = body;
+        const goal = beside(wood, lane, -way * 9);
+        for (let i = 0; i < 900; i++) {
+          const [dx, dz] = [goal.x - body.position.x, goal.z - body.position.z];
+          const distance = Math.hypot(dx, dz);
+          if (distance < 0.5) break;
+          if (i % 30 === 0) body.requestJump();
+          __game.run(1 / 60, dx / distance, dz / distance);
+          const [fromX, fromZ] = [body.position.x - wood.x, body.position.z - wood.z];
+          const across = fromX * Math.sin(wood.turn) + fromZ * Math.cos(wood.turn);
+          if (Math.abs(across) < 1.6) highest = Math.max(highest, body.position.y - wood.level);
+        }
+        if (Math.hypot(goal.x - body.position.x, goal.z - body.position.z) > 0.6 || body.rescues !== rescues) return { failed: `stuck under the bridge, way ${way}, lane ${lane}` };
+      }
+    }
+    return { highest };
+  });
+  assert.ok(!result.failed, result.failed);
+  assert.ok(result.highest < 0.3, `went through the deck, ${result.highest}`);
+  return `jumping under it never lifts the feet above ${result.highest.toFixed(1)}; the deck is at 2.1`;
+});
+
+await check('deep water returns the player to dry ground nearby', async () => {
+  const result = await page.evaluate(() => {
+    const { body, map, stream, standAt } = __game;
+    let furthest = 0;
+    let times = 0;
+    for (let i = 6; i < map.riverPoints.length - 50; i += 5) {
+      const [a, b] = [map.riverPoints[i], map.riverPoints[i + 1]];
+      const length = Math.hypot(b.x - a.x, b.z - a.z);
+      // Beside the pool, 12 units from the river can still be in the pool.
+      if (map.riverDepth(a.x, a.z) < 1.69 || a.z < -76) continue;
+      for (const way of [-1, 1]) {
+        const [nx, nz] = [(-(b.z - a.z) / length) * way, ((b.x - a.x) / length) * way];
+        standAt({ x: a.x + nx * 12, z: a.z + nz * 12 });
+        const { rescues } = body;
+        const from = body.position.clone();
+        for (let k = 0; k < 300 && body.rescues === rescues; k++) __game.run(1 / 60, -nx, -nz);
+        // The bridge itself is a way across.
+        if (Object.values(map.CROSSINGS).some(({ x, z }) => Math.hypot(x - a.x, z - a.z) < 8)) continue;
+        if (body.rescues === rescues) return { failed: `no rescue at ${a.x.toFixed(0)}, ${a.z.toFixed(0)} from side ${way}; stands at ${body.position.x.toFixed(1)}, ${body.position.z.toFixed(1)}` };
+        if (map.riverDistance(body.position.x, body.position.z) < 8.5) return { failed: 'put back into the river' };
+        stream.settle(body.position);
+        furthest = Math.max(furthest, body.position.distanceTo(from));
+        times++;
+      }
+    }
+    return { furthest, times };
+  });
+  assert.ok(!result.failed, result.failed);
+  assert.ok(result.furthest < 15 && result.times > 40, JSON.stringify(result));
+  return `${result.times} falls, never moved further than ${result.furthest.toFixed(1)} units`;
+});
+
+await check('shallow water slows the player but can be crossed', async () => {
+  const result = await page.evaluate(() => {
+    const { body, map, beside, standAt } = __game;
+    const { wood } = map.CROSSINGS;
+    standAt(beside(wood, -12, 6));
+    const { rescues } = body;
+    let slowest = 9;
+    __game.run(1, Math.cos(wood.turn), -Math.sin(wood.turn));
+    const dry = body.speed;
+    for (let i = 0; i < 480; i++) {
+      __game.run(1 / 60, Math.cos(wood.turn), -Math.sin(wood.turn));
+      if (body.depth > 0.5) slowest = Math.min(slowest, body.speed);
+    }
+    return { dry, slowest, crossed: map.riverDistance(body.position.x, body.position.z), rescued: body.rescues - rescues };
+  });
+  assert.ok(result.rescued === 0 && result.crossed > 8 && result.slowest < result.dry * 0.75, JSON.stringify(result));
+  return `${result.dry.toFixed(1)} on land, ${result.slowest.toFixed(1)} in the water`;
+});
+
+await check('the camera never goes under water or into a bridge', async () => {
+  const result = await page.evaluate(() => {
+    const { body, view, map, collision, standAt, beside, random } = __game;
+    let low = 9;
+    let blocked = 0;
+    for (let i = 0; i < 1500; i++) {
+      if (i % 15 === 0) {
+        const bridge = i % 2 ? map.CROSSINGS.stone : map.CROSSINGS.wood;
+        const under = i % 4 === 0;
+        standAt(beside(bridge, (random() * 2 - 1) * (under ? 4 : 14), (random() * 2 - 1) * (under ? 7 : 1)), under ? bridge.level : Infinity);
+        for (let settle = 0; settle < 90; settle++) view.update(1 / 30, body.position);
+      }
+      view.rotate((random() - 0.5) * 2, (random() - 0.5) * 1.2);
+      view.update(1 / 30, body.position);
+      const eye = view.camera.position;
+      if (map.riverDistance(eye.x, eye.z) < 6) low = Math.min(low, eye.y - map.riverLevel(eye.x, eye.z));
+      if (collision.clearFraction({ x: body.position.x, y: body.position.y + 1.5, z: body.position.z }, eye) < 0.97) blocked++;
+    }
+    return { low, blocked };
+  });
+  assert.ok(result.low > 0.2 && result.blocked <= 30, JSON.stringify(result));
+  return `view blocked ${result.blocked} of 1500 times`;
 });
 
 section = 'end';

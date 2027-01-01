@@ -7,6 +7,7 @@ import { createRenderer } from './core/renderer.js';
 import { FOREST_MODELS, createForestScene } from './scenes/forest-scene.js';
 import { fadeIn, hideLoading, setLoadingProgress, showError, showNotice } from './ui/screens.js';
 import { heightAt } from './world/terrain.js';
+import { CROSSINGS } from './world/bridges.js';
 import * as map from './world/world-map.js';
 import { createRotateNotice, createSettings } from './ui/settings.js';
 import { createStatus } from './ui/status.js';
@@ -56,7 +57,7 @@ async function start() {
   document.getElementById('touch').hidden = false;
   document.getElementById('jump').hidden = false;
   // The automated tests read the game state from here.
-  if (location.hash === '#test') globalThis.__game = { ...world, map, heightAt, renderer, loop, controls };
+  if (location.hash === '#test') globalThis.__game = { ...world, map: { ...map, CROSSINGS }, heightAt, renderer, loop, controls };
 }
 
 start().catch(showError);

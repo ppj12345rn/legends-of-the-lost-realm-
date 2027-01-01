@@ -2,6 +2,9 @@ import { heightAt } from './terrain.js';
 
 /** How high the player can step without jumping. */
 const STEP_UP = 0.35;
+/** Room Aeren needs between the feet and something above. */
+const BODY_HEIGHT = 2.2;
+const EDGE = 1e-3;
 const CELL = 6;
 
 /**
@@ -24,6 +27,11 @@ export class Collision {
     this.#groups.set(group, added);
     for (const { kind, geometry } of solids) {
       const triangles = readTriangles(geometry);
+      // Structures such as bridges are used exactly as they are built, above and below.
+      if (kind === 'structure') {
+        this.#keep({ kind, triangles, bounds: boundsOf(triangles) }, added);
+        continue;
+      }
       const base = Math.min(...everyNth(triangles, 1));
       const limit = base + (kind === 'tree' ? 1.2 : 2.4);
       const points = [];
@@ -31,9 +39,13 @@ export class Collision {
         if (triangles[i + 1] <= limit) points.push([triangles[i], triangles[i + 2]]);
       }
       const solid = { kind, triangles, outline: convexOutline(points), bounds: boundsOf(triangles) };
-      this.#register(solid);
-      added.push(solid);
+      this.#keep(solid, added);
     }
+  }
+
+  #keep(solid, added) {
+    this.#register(solid);
+    added.push(solid);
   }
 
   remove(group) {
@@ -74,11 +86,23 @@ export class Collision {
   groundAt(x, z, feet) {
     let ground = heightAt(x, z);
     for (const solid of this.#near(x, z, x, z)) {
-      if (solid.kind !== 'rock') continue;
-      const top = topAt(solid, x, z);
+      if (solid.kind === 'tree') continue;
+      const top = topAt(solid, x, z, feet + STEP_UP);
       if (top > ground && top <= feet + STEP_UP) ground = top;
     }
     return ground;
+  }
+
+  /** Lowest part of a structure above the head side of the player, such as the underside of a bridge. */
+  ceilingAt(x, z, feet) {
+    let ceiling = Infinity;
+    for (const solid of this.#near(x, z, x, z)) {
+      if (solid.kind !== 'structure') continue;
+      eachHeight(solid, x, z, (height) => {
+        if (height > feet + STEP_UP) ceiling = Math.min(ceiling, height);
+      });
+    }
+    return ceiling;
   }
 
   /**
@@ -91,13 +115,17 @@ export class Collision {
       let moved = false;
       for (const solid of this.#near(position.x - radius, position.z - radius, position.x + radius, position.z + radius)) {
         if (position.y > solid.bounds.maxY) continue;
+        if (solid.kind === 'structure') {
+          if (previous) stopAt(position, previous, radius * 0.75, (x, z) => blocksBody(solid, x, z, position.y));
+          continue;
+        }
         const contact = nearestEdge(solid.outline, position.x, position.z);
         const depth = contact.inside ? radius + contact.distance : radius - contact.distance;
         if (depth <= 1e-5) continue;
         const push = Math.min(depth, left);
         left -= push;
         if (solid.kind === 'rock' && this.#canStandOn(solid, position, contact)) {
-          if (previous) stopAtStep(solid, position, previous, radius * 0.75);
+          if (previous) stopAt(position, previous, radius * 0.75, (x, z) => topAt(solid, x, z) > position.y + STEP_UP);
           continue;
         }
         position.x += contact.nx * push;
@@ -139,13 +167,21 @@ export class Collision {
   }
 }
 
-/** Slides along, or stops at, a part of the rock that is too tall to step onto. */
-function stopAtStep(solid, position, previous, reach) {
-  const limit = position.y + STEP_UP;
+/** True when a structure has a part between the knees and the head. */
+function blocksBody(solid, x, z, feet) {
+  let blocked = false;
+  eachHeight(solid, x, z, (height) => {
+    if (height > feet + STEP_UP && height < feet + BODY_HEIGHT) blocked = true;
+  });
+  return blocked;
+}
+
+/** Slides along, or stops at, something in the way. */
+function stopAt(position, previous, reach, isBlocked) {
   const blocked = (x, z) => {
     for (let i = 0; i < 8; i++) {
       const angle = (i / 8) * Math.PI * 2;
-      if (topAt(solid, x + Math.cos(angle) * reach, z + Math.sin(angle) * reach) > limit) return true;
+      if (isBlocked(x + Math.cos(angle) * reach, z + Math.sin(angle) * reach)) return true;
     }
     return false;
   };
@@ -232,10 +268,18 @@ function nearestEdge(outline, x, z) {
   };
 }
 
-/** Height of the top surface above a spot, or -Infinity beside the object. */
-function topAt({ triangles, bounds }, x, z) {
+/** Height of the top surface above a spot, ignoring parts above `limit`, or -Infinity beside the object. */
+function topAt(solid, x, z, limit = Infinity) {
   let top = -Infinity;
-  if (x < bounds.minX || x > bounds.maxX || z < bounds.minZ || z > bounds.maxZ) return top;
+  eachHeight(solid, x, z, (height) => {
+    if (height > top && (solid.kind !== 'structure' || height <= limit)) top = height;
+  });
+  return top;
+}
+
+/** Calls `visit` with the height of every surface above or below a spot. */
+function eachHeight({ triangles, bounds }, x, z, visit) {
+  if (x < bounds.minX || x > bounds.maxX || z < bounds.minZ || z > bounds.maxZ) return;
   for (let i = 0; i < triangles.length; i += 9) {
     const ax = triangles[i], az = triangles[i + 2];
     const bx = triangles[i + 3] - ax, bz = triangles[i + 5] - az;
@@ -244,11 +288,11 @@ function topAt({ triangles, bounds }, x, z) {
     if (Math.abs(area) < 1e-9) continue;
     const u = ((x - ax) * cz - (z - az) * cx) / area;
     const v = (bx * (z - az) - bz * (x - ax)) / area;
-    if (u < 0 || v < 0 || u + v > 1) continue;
+    // The margin closes hairline gaps where triangles meet.
+    if (u < -EDGE || v < -EDGE || u + v > 1 + EDGE) continue;
     const ay = triangles[i + 1];
-    top = Math.max(top, ay + (triangles[i + 4] - ay) * u + (triangles[i + 7] - ay) * v);
+    visit(ay + (triangles[i + 4] - ay) * u + (triangles[i + 7] - ay) * v);
   }
-  return top;
 }
 
 /** Where a segment meets a triangle, as a fraction of its length. Infinity for a miss. */

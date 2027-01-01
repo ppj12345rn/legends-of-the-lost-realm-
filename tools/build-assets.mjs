@@ -117,12 +117,22 @@ function shareSkeleton(document) {
   for (const extra of extraScenes) extra.dispose();
 }
 
-/** All Phase 1 nature models in one file that shares a single texture. */
-async function buildForest() {
+/** Bridges and water plants, from two packs with one texture each. */
+const RIVERSIDE = [
+  'hexagon/building_bridge_A', 'hexagon/waterlily_A', 'hexagon/waterlily_B',
+  'hexagon/waterplant_A', 'hexagon/waterplant_B', 'hexagon/waterplant_C',
+  'dungeon/floor_wood_large', 'dungeon/floor_wood_large_dark',
+];
+
+const buildForest = () => buildKit('Forest', FOREST.map((name) => `forest/models/${name}`));
+const buildRiverside = () => buildKit('Riverside', RIVERSIDE);
+
+/** Joins separate models into one file. Models from the same pack share their texture. */
+async function buildKit(title, names) {
   const document = new Document();
-  const scene = document.createScene('Forest');
-  for (const name of FOREST) {
-    const source = await read(`forest/models/${name}.gltf`);
+  const scene = document.createScene(title);
+  for (const name of names) {
+    const source = await read(`${name}.gltf`);
     const map = mergeDocuments(document, source);
     for (const sourceScene of source.getRoot().listScenes()) {
       const copy = map.get(sourceScene);
@@ -155,6 +165,7 @@ const builds = {
   aeren: ['characters/aeren.glb', buildAeren],
   'aeren-animations': ['animations/aeren.glb', buildAnimations],
   forest: ['environments/forest/forest.glb', buildForest],
+  riverside: ['environments/river/riverside.glb', buildRiverside],
   'forest-light': ['environments/forest/forest-light.glb', buildLightForest],
 };
 

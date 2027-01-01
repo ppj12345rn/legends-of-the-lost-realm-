@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { heightAt } from '../world/terrain.js';
+import { heightAt, waterAt } from '../world/terrain.js';
 
 const TARGET_HEIGHT = 1.5;
 const MIN_PITCH = -0.3;
@@ -74,7 +74,8 @@ export class ThirdPersonCamera {
 
     const { camera } = this;
     camera.position.copy(target).addScaledVector(direction, this.#shownDistance);
-    camera.position.y = Math.max(camera.position.y, heightAt(camera.position.x, camera.position.z) + GROUND_GAP);
+    const { x, z } = camera.position;
+    camera.position.y = Math.max(camera.position.y, Math.max(heightAt(x, z), waterAt(x, z)) + GROUND_GAP);
     camera.lookAt(target);
   }
 

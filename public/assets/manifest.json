@@ -15,6 +15,11 @@
       "bytes": 655036,
       "hash": "10446928b6"
     },
+    "riverside": {
+      "file": "environments/river/riverside.glb",
+      "bytes": 113384,
+      "hash": "43adfc1eaf"
+    },
     "forest-light": {
       "file": "environments/forest/forest-light.glb",
       "bytes": 274356,

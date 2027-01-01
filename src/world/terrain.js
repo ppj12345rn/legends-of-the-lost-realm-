@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { noise } from './random.js';
 import {
-  CAVE_HILL, CLEARING_RADIUS, PLACES, VIEWPOINT, WORLD_HALF,
-  clearingPathDistance, mix, naturalRim, rimDistance, rimSide, riverDistance, riverLevel, roadDistance, smoothstep,
+  CAVE_HILL, CLEARING_RADIUS, PLACES, POOL, VIEWPOINT, WORLD_HALF,
+  clearingPathDistance, mix, naturalRim, rimDistance, rimSide, riverDepth, riverDistance, riverLevel, roadDistance, smoothstep,
 } from './world-map.js';
 
 export const CHUNK_SIZE = 20;
@@ -46,7 +46,7 @@ function shape(x, z) {
   if (beside < 28) {
     const level = riverLevel(x, z);
     height = mix(level + 0.9, height, Math.max(smoothstep(9, 27, beside), 1 - smoothstep(33, 43, radius)));
-    height = Math.min(height, mix(level - 1.7, height, smoothstep(3, 8.5, beside)));
+    height = Math.min(height, mix(level - riverDepth(x, z), height, smoothstep(3, 8.5, beside)));
   }
   return height + rimShape(x, z, rim);
 }
@@ -62,7 +62,8 @@ function rimShape(x, z, rim) {
   const side = x > 0 ? RIM_HEIGHT.east : RIM_HEIGHT.west;
   const north = smoothstep(-12, 12, -z - Math.abs(x));
   const rough = noise(x * 0.3, z * 0.3) * 2.5;
-  return (mix(side, RIM_HEIGHT.north, north) + rough) * smoothstep(0, 8, rim);
+  const width = z < 0 ? mix(3.5, 8, smoothstep(6, 15, Math.abs(x - POOL.x))) : 8;
+  return (mix(side, RIM_HEIGHT.north, north) + rough) * smoothstep(0, width, rim);
 }
 
 const heights = new Float32Array(ROW * ROW);
@@ -83,6 +84,13 @@ export function heightAt(x, z) {
   const c = heights[(iz + 1) * ROW + ix];
   const d = heights[(iz + 1) * ROW + ix + 1];
   return u + v <= 1 ? a + (b - a) * u + (c - a) * v : d + (c - d) * (1 - u) + (b - d) * (1 - v);
+}
+
+/** Height of the water above this spot, or -Infinity on dry land. */
+export function waterAt(x, z) {
+  if (riverDistance(x, z) > 8.5 || naturalRim(x, z) > 2) return -Infinity;
+  const level = riverLevel(x, z);
+  return heightAt(x, z) < level ? level : -Infinity;
 }
 
 /** Smoothed upward direction of the ground. */

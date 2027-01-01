@@ -2,7 +2,7 @@
 
 An original 3D fantasy adventure for iPhone Safari, built with Three.js and Vite.
 
-**Status:** Phase 2, milestone 1. Aeren can explore a 300 by 300 Emerald Forest. Water, bridges, the village, caves and ruins follow.
+**Status:** Phase 2, milestone 2. Aeren can explore a 300 by 300 Emerald Forest with a river, waterfalls and bridges. The village, caves and ruins follow.
 
 | Input | Touch | Computer |
 | --- | --- | --- |
@@ -10,6 +10,8 @@ An original 3D fantasy adventure for iPhone Safari, built with Three.js and Vite
 | Camera | Drag the right side | Drag with the mouse |
 | Zoom | Pinch with two fingers on the right side | Mouse wheel |
 | Jump | Arrow button | Space |
+
+Deep water and the southern gorge bring Aeren back to safe ground, because swimming is not part of this phase.
 
 Add `#slow` to the address to watch the animations at quarter speed.
 

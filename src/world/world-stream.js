@@ -6,7 +6,7 @@ import { WORLD_HALF } from './world-map.js';
 const FIRST = Math.floor(-WORLD_HALF / CHUNK_SIZE);
 const LAST = Math.ceil(WORLD_HALF / CHUNK_SIZE) - 1;
 /** Full models and collision exist within this distance. */
-const NEAR = 30;
+const NEAR = 27;
 /** This close, chunks are finished at once, whatever it costs, so nobody walks into nothing. */
 const ESSENTIAL = 12;
 /** Chunks are kept a little longer than needed, so walking back and forth does not rebuild them. */

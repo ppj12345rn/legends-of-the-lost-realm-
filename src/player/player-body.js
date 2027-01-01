@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { heightAt, normalAt } from '../world/terrain.js';
+import { heightAt, normalAt, waterAt } from '../world/terrain.js';
 import { isLost, isSafeSpot, keepInside } from '../world/world-map.js';
 
 export const MOVE = {
@@ -16,6 +16,9 @@ export const MOVE = {
 const ACCELERATION = 22;
 const AIR_ACCELERATION = 9;
 const TURN_RATE = 13;
+/** Share of the speed lost in knee-deep water. */
+const WADING_DRAG = 0.4;
+const HEIGHT = 2.2;
 /** Steepest walkable slope is about 42 degrees. */
 const WALKABLE = Math.cos(THREE.MathUtils.degToRad(42));
 /**
@@ -38,6 +41,8 @@ export class PlayerBody {
   jumps = 0;
   /** How often Aeren was brought back to safe ground. */
   rescues = 0;
+  /** How deep Aeren stands in water. */
+  depth = 0;
   #collision;
   #normal = new THREE.Vector3();
   #safe = new THREE.Vector3();
@@ -74,7 +79,8 @@ export class PlayerBody {
     const { position, velocity } = this;
     this.previous.copy(position);
     const push = Math.min(Math.hypot(moveX, moveZ), 1);
-    const target = targetSpeed(push);
+    this.depth = Math.max(waterAt(position.x, position.z) - position.y, 0);
+    const target = targetSpeed(push) * (1 - WADING_DRAG * Math.min(this.depth / 0.7, 1));
     const goalX = push ? (moveX / push) * target : 0;
     const goalZ = push ? (moveZ / push) * target : 0;
     approach(velocity, goalX, goalZ, (this.grounded ? ACCELERATION : AIR_ACCELERATION) * step);
@@ -136,6 +142,7 @@ export class PlayerBody {
       return;
     }
     velocity.y = Math.max(velocity.y - MOVE.gravity * step, -MOVE.maxFall);
+    if (velocity.y > 0 && position.y + HEIGHT + velocity.y * step > this.#collision.ceilingAt(position.x, position.z, position.y)) velocity.y = 0;
     position.y += velocity.y * step;
     if (velocity.y <= 0) this.#rising = false;
     this.grounded = velocity.y <= 0 && position.y <= ground;
@@ -149,7 +156,7 @@ export class PlayerBody {
     }
   }
 
-  /** Returns to the last safe spot after a fall into the gorge, or if something ever goes badly wrong. */
+  /** Returns to the last safe spot after a fall into the gorge or deep water, or if something ever goes badly wrong. */
   #recover() {
     const { position } = this;
     const valid = Number.isFinite(position.x + position.y + position.z);
