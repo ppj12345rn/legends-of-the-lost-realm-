@@ -585,6 +585,9 @@ async function checkBudget(spots) {
     const { body, view, renderer, scene, stream, sites, model } = __game;
     const most = { calls: 0, triangles: 0 };
     for (const [x, z, y] of list) {
+      // Earlier checks leave the camera looking down, which hides most of the world.
+      view.pitch = 0.3;
+      view.zoom(6 / view.distance);
       body.place(x, z);
       if (y !== undefined) body.position.y = y;
       body.previous.copy(body.position);
