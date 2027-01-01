@@ -2,9 +2,10 @@
 //   node tests/baseline.mjs record <folder>   writes values.json and pictures of this build
 //   node tests/baseline.mjs check <folder> [part]   compares this build with a recorded one
 //   node tests/baseline.mjs measure <file.json> [map|routes]   draw calls, triangles, frame times and memory in Chrome; `map` leaves out the frame times, `routes` everything else
+// RATE=1 does the streaming walk at full speed instead of a quarter of it; STEPS=<file> adds its numbers to a file.
 // Parts of `check`: objects, state, time, collision, recovery, streaming, hidden, pictures. Run "npm run build" first.
 import assert from 'node:assert/strict';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
 import { preview } from 'vite';
 
@@ -546,10 +547,10 @@ if (wanted('streaming')) {
     const page = await open({ scale: 1 });
     const session = await page.context().newCDPSession(page);
     await page.evaluate(() => __game.fetchSites());
-    await session.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+    await session.send('Emulation.setCPUThrottlingRate', { rate: +(process.env.RATE ?? 4) });
     const result = await page.evaluate(async (speed) => {
       const g = __game;
-      const report = { frames: 0, chunks: new Set(), late: 0, missing: 0, placesMissing: 0, nearestGap: 999, heaps: [], sizes: [] };
+      const report = { frames: 0, chunks: new Set(), late: 0, missing: 0, placesMissing: 0, nearestGap: 999, heaps: [], sizes: [], laps: [] };
       const heap = async () => {
         for (let i = 0; i < 2; i++) {
           gc();
@@ -596,6 +597,8 @@ if (wanted('streaming')) {
           }
         }
         report.late += g.stream.stats.late + g.sites.stats.late;
+        const { slowest, over8, steps, total } = g.work.stats;
+        report.laps.push({ steps, slowest: +slowest.toFixed(1), over8, average: +(total / steps).toFixed(3) });
         g.goTo(0, 0);
         g.renderer.render(g.scene, g.view.camera);
         report.heaps.push(await heap());
@@ -605,6 +608,7 @@ if (wanted('streaming')) {
       return { ...report, chunks: report.chunks.size, slowest: +slowest.toFixed(1), over8, steps, average: +(total / steps).toFixed(2) };
     }, 7);
     await page.close();
+    if (process.env.STEPS) await appendFile(process.env.STEPS, `${JSON.stringify({ rate: +(process.env.RATE ?? 4), ...result })}\n`);
     const text = `${result.chunks} chunks along and across, ${result.frames} frames; ground or collision missing within 12 units in ${result.missing}, places in ${result.placesMissing}, finished in haste ${result.late} times; nearest ground not yet there ${result.nearestGap === 999 ? 'beyond 65' : result.nearestGap} units away; ${result.steps} steps in the last lap, longest ${result.slowest} ms, average ${result.average} ms, ${result.over8} over 8 ms; memory ${result.heaps.join(' then ')} MB, chunks/collision/geometries ${result.sizes.join(' then ')}`;
     assert.equal(result.chunks, 256, text);
     assert.equal(result.missing + result.placesMissing + result.late, 0, text);
