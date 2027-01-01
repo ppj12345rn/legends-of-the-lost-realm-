@@ -5,7 +5,8 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Document, NodeIO } from '@gltf-transform/core';
-import { copyToDocument, dedup, joinPrimitives, mergeDocuments, prune, resample, unpartition } from '@gltf-transform/functions';
+import { copyToDocument, dedup, joinPrimitives, mergeDocuments, prune, resample, simplify, unpartition, weld } from '@gltf-transform/functions';
+import { MeshoptSimplifier } from 'meshoptimizer';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SOURCE = path.join(ROOT, 'assets-source');
@@ -116,12 +117,22 @@ function shareSkeleton(document) {
   for (const extra of extraScenes) extra.dispose();
 }
 
-/** All Phase 1 nature models in one file that shares a single texture. */
-async function buildForest() {
+/** Bridges and water plants, from two packs with one texture each. */
+const RIVERSIDE = [
+  'hexagon/building_bridge_A', 'hexagon/waterlily_A', 'hexagon/waterlily_B',
+  'hexagon/waterplant_A', 'hexagon/waterplant_B', 'hexagon/waterplant_C',
+  'dungeon/floor_wood_large', 'dungeon/floor_wood_large_dark',
+];
+
+const buildForest = () => buildKit('Forest', FOREST.map((name) => `forest/models/${name}`));
+const buildRiverside = () => buildKit('Riverside', RIVERSIDE);
+
+/** Joins separate models into one file. Models from the same pack share their texture. */
+async function buildKit(title, names) {
   const document = new Document();
-  const scene = document.createScene('Forest');
-  for (const name of FOREST) {
-    const source = await read(`forest/models/${name}.gltf`);
+  const scene = document.createScene(title);
+  for (const name of names) {
+    const source = await read(`${name}.gltf`);
     const map = mergeDocuments(document, source);
     for (const sourceScene of source.getRoot().listScenes()) {
       const copy = map.get(sourceScene);
@@ -133,6 +144,18 @@ async function buildForest() {
   return finish(document);
 }
 
+/** The same plants and rocks with far fewer triangles, for the distance. */
+async function buildLightForest() {
+  await MeshoptSimplifier.ready;
+  const document = await io.readBinary(await buildForest());
+  for (const node of document.getRoot().listNodes()) if (/^Grass/.test(node.getName())) node.dispose();
+  // The texture is taken from the full kit.
+  for (const texture of document.getRoot().listTextures()) texture.dispose();
+  // Without its texture the kit would lose its texture coordinates in finish().
+  await document.transform(weld(), simplify({ simplifier: MeshoptSimplifier, ratio: 0.15, error: 0.12 }), dedup(), prune({ keepLeaves: true, keepAttributes: true }), unpartition());
+  return io.writeBinary(document);
+}
+
 async function finish(document, ...transforms) {
   await document.transform(...transforms, dedup(), prune({ keepLeaves: true }), unpartition());
   return io.writeBinary(document);
@@ -142,6 +165,8 @@ const builds = {
   aeren: ['characters/aeren.glb', buildAeren],
   'aeren-animations': ['animations/aeren.glb', buildAnimations],
   forest: ['environments/forest/forest.glb', buildForest],
+  riverside: ['environments/river/riverside.glb', buildRiverside],
+  'forest-light': ['environments/forest/forest-light.glb', buildLightForest],
 };
 
 await rm(OUTPUT, { recursive: true, force: true });

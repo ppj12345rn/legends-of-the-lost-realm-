@@ -11,7 +11,8 @@ const SUN_STEP = (SHADOW_REACH * 2) / 128;
 export function createEnvironment(scene) {
   scene.background = HORIZON;
   scene.fog = new THREE.Fog(HORIZON, 26, 66);
-  scene.add(createSky());
+  const sky = createSky();
+  scene.add(sky);
   scene.add(new THREE.HemisphereLight('#e6f4ff', '#7d8f52', 1.9));
 
   const sun = new THREE.DirectionalLight('#fff0cf', 2.5);
@@ -29,7 +30,12 @@ export function createEnvironment(scene) {
       sun.shadow.map?.dispose();
       sun.shadow.map = null;
     },
+    setView(distance) {
+      scene.fog.near = distance * 0.38;
+      scene.fog.far = distance - 4;
+    },
     follow(position) {
+      sky.position.copy(position);
       const snap = (value) => Math.round(value / SUN_STEP) * SUN_STEP;
       sun.target.position.set(snap(position.x), snap(position.y), snap(position.z));
       sun.position.copy(sun.target.position).add(SUN_OFFSET);

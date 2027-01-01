@@ -1,60 +1,69 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { createLayout } from './forest-layout.js';
+import { layoutFor } from './forest-layout.js';
 import { heightAt } from './terrain.js';
 
-const CHUNK = 20;
+const UP = new THREE.Vector3(0, 1, 0);
 
 /**
- * Plants and rocks. Everything standing in one chunk is joined into one mesh,
- * so the whole forest needs only a few draw calls.
+ * Plants and rocks of one chunk, joined into one mesh so the forest needs few
+ * draw calls. Near chunks use the full models, far chunks the light ones.
  */
-export function createProps(forest) {
-  const source = forest.scene;
-  source.updateMatrixWorld(true);
-  const material = new THREE.MeshLambertMaterial({ map: firstMaterial(source).map });
-  const chunks = new Map();
-  const solids = [];
-  const matrix = new THREE.Matrix4();
-  const spin = new THREE.Quaternion();
-  const up = new THREE.Vector3(0, 1, 0);
+export class Props {
+  material;
+  #full;
+  #light;
 
-  for (const { model, kind, x, z, turn, scale } of createLayout()) {
-    const mesh = source.getObjectByName(model);
-    const geometry = mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);
-    matrix.compose(
-      new THREE.Vector3(x, restingHeight(geometry, kind, x, z, scale), z),
-      spin.setFromAxisAngle(up, turn),
+  constructor(forest, lightForest) {
+    this.#full = readModels(forest);
+    this.#light = readModels(lightForest);
+    this.material = new THREE.MeshLambertMaterial({ map: firstMap(forest.scene) });
+  }
+
+  /** Returns joined geometries, or null where nothing grows, and the solid ones for collision. */
+  near(cx, cz) {
+    const parts = { standing: [], grass: [], solids: [] };
+    for (const prop of layoutFor(cx, cz)) {
+      const geometry = this.#place(this.#full, prop);
+      parts[prop.kind === 'grass' ? 'grass' : 'standing'].push(geometry);
+      if (prop.kind === 'tree' || prop.kind === 'rock') parts.solids.push({ kind: prop.kind, geometry });
+    }
+    return { standing: join(parts.standing), grass: join(parts.grass), solids: parts.solids };
+  }
+
+  far(cx, cz) {
+    return join(layoutFor(cx, cz).filter(({ kind }) => kind !== 'grass').map((prop) => this.#place(this.#light, prop)));
+  }
+
+  #place(models, { model, kind, x, z, turn, scale }) {
+    // Both versions rest at the height measured from the full model.
+    const y = restingHeight(this.#full.get(model), kind, x, z, scale);
+    const matrix = new THREE.Matrix4().compose(
+      new THREE.Vector3(x, y, z),
+      new THREE.Quaternion().setFromAxisAngle(UP, turn),
       new THREE.Vector3(scale, scale, scale),
     );
-    geometry.applyMatrix4(matrix);
-
-    const key = `${kind === 'grass' ? 'grass' : 'solid'} ${Math.floor(x / CHUNK)} ${Math.floor(z / CHUNK)}`;
-    if (!chunks.has(key)) chunks.set(key, []);
-    chunks.get(key).push(geometry);
-    if (kind === 'tree' || kind === 'rock') solids.push({ kind, x, z, geometry });
+    return models.get(model).clone().applyMatrix4(matrix);
   }
-
-  const group = new THREE.Group();
-  group.name = 'Props';
-  const grass = new THREE.Group();
-  grass.name = 'Grass';
-  group.add(grass);
-  for (const [key, geometries] of chunks) {
-    const mesh = new THREE.Mesh(mergeGeometries(geometries), material);
-    mesh.castShadow = key.startsWith('solid');
-    mesh.receiveShadow = true;
-    if (key.startsWith('grass')) grass.add(mesh);
-    else group.add(mesh);
-  }
-  return { group, grass, solids };
 }
 
+function readModels({ scene }) {
+  scene.updateMatrixWorld(true);
+  const models = new Map();
+  scene.traverse((node) => {
+    if (!node.isMesh) return;
+    const geometry = node.geometry.clone().applyMatrix4(node.matrixWorld);
+    geometry.computeBoundingBox();
+    models.set(node.name, geometry);
+  });
+  return models;
+}
+
+const join = (geometries) => (geometries.length ? mergeGeometries(geometries) : null);
+
 /** Sinks wide objects to the lowest ground under them, so no edge floats on a slope. */
-function restingHeight(geometry, kind, x, z, scale) {
+function restingHeight({ boundingBox: { min, max } }, kind, x, z, scale) {
   if (kind === 'grass') return heightAt(x, z) - 0.02;
-  geometry.computeBoundingBox();
-  const { min, max } = geometry.boundingBox;
   const reach = kind === 'tree' ? 0.35 : Math.max(max.x - min.x, max.z - min.z) * 0.55 * scale;
   let lowest = heightAt(x, z);
   for (let i = 0; i < 12; i++) {
@@ -64,10 +73,10 @@ function restingHeight(geometry, kind, x, z, scale) {
   return lowest - 0.05;
 }
 
-function firstMaterial(root) {
-  let found = null;
+function firstMap(root) {
+  let map = null;
   root.traverse((node) => {
-    found ??= node.material;
+    map ??= node.material?.map;
   });
-  return found;
+  return map;
 }

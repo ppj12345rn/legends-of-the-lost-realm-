@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { heightAt } from '../world/terrain.js';
+import { heightAt, waterAt } from '../world/terrain.js';
 
 const TARGET_HEIGHT = 1.5;
 const MIN_PITCH = -0.3;
@@ -29,6 +29,11 @@ export class ThirdPersonCamera {
     this.#collision = collision;
     this.#target.copy(start);
     this.#target.y += TARGET_HEIGHT;
+  }
+
+  /** Jumps to the player at once, after being moved a long way. */
+  snap(player) {
+    this.#target.set(player.x, player.y + TARGET_HEIGHT, player.z);
   }
 
   resize(width, height) {
@@ -69,7 +74,8 @@ export class ThirdPersonCamera {
 
     const { camera } = this;
     camera.position.copy(target).addScaledVector(direction, this.#shownDistance);
-    camera.position.y = Math.max(camera.position.y, heightAt(camera.position.x, camera.position.z) + GROUND_GAP);
+    const { x, z } = camera.position;
+    camera.position.y = Math.max(camera.position.y, Math.max(heightAt(x, z), waterAt(x, z)) + GROUND_GAP);
     camera.lookAt(target);
   }
 

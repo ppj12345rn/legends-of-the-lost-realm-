@@ -250,3 +250,11 @@ body {
   color: #12302a !important;
   background: #7fd8a4 !important;
 }
+
+#fade {
+  position: fixed;
+  inset: 0;
+  background: #0c1d1a;
+  opacity: 0;
+  pointer-events: none;
+}

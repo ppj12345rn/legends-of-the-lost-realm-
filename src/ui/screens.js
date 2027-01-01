@@ -9,6 +9,12 @@ export function hideLoading() {
   byId('loading').hidden = true;
 }
 
+/** Covers the jump back to safe ground. */
+export function fadeIn() {
+  byId('fade').getAnimations().forEach((animation) => animation.cancel());
+  byId('fade').animate([{ opacity: 1 }, { opacity: 1, offset: 0.35 }, { opacity: 0 }], { duration: 900, easing: 'ease-out' });
+}
+
 export function showNotice(text) {
   byId('notice').textContent = text;
   byId('notice').hidden = !text;

@@ -5,14 +5,17 @@ import { createLoop } from './core/loop.js';
 import { QUALITY } from './core/quality.js';
 import { createRenderer } from './core/renderer.js';
 import { FOREST_MODELS, createForestScene } from './scenes/forest-scene.js';
-import { hideLoading, setLoadingProgress, showError, showNotice } from './ui/screens.js';
+import { fadeIn, hideLoading, setLoadingProgress, showError, showNotice } from './ui/screens.js';
+import { heightAt } from './world/terrain.js';
+import { CROSSINGS } from './world/bridges.js';
+import * as map from './world/world-map.js';
 import { createRotateNotice, createSettings } from './ui/settings.js';
 import { createStatus } from './ui/status.js';
 
 async function start() {
   const canvas = document.getElementById('game');
   const { renderer, onResize, setMaxPixelRatio } = createRenderer(canvas);
-  const world = createForestScene(await new Assets().load(FOREST_MODELS, setLoadingProgress));
+  const world = createForestScene(await new Assets().load(FOREST_MODELS, setLoadingProgress), { onRescue: fadeIn });
   onResize((width, height) => world.view.resize(width, height));
   const controls = new Controls({
     jump: () => world.body.requestJump(),
@@ -54,7 +57,7 @@ async function start() {
   document.getElementById('touch').hidden = false;
   document.getElementById('jump').hidden = false;
   // The automated tests read the game state from here.
-  if (location.hash === '#test') globalThis.__game = { ...world, renderer, loop, controls };
+  if (location.hash === '#test') globalThis.__game = { ...world, map: { ...map, CROSSINGS }, heightAt, renderer, loop, controls };
 }
 
 start().catch(showError);
