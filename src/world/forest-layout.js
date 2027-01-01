@@ -63,6 +63,8 @@ const WILD_GRASS = ['Grass_1_B_Singlesided', 'Grass_2_B_Singlesided', 'Grass_1_C
 const CELL = 5;
 const JITTER = 1.5;
 const GRASS_PER_CHUNK = 14;
+/** Ground steeper than this is bare rock. */
+const STEEP = 0.72;
 
 /** Every plant and rock in one chunk. Always the same for the same chunk. */
 export function layoutFor(cx, cz) {
@@ -92,6 +94,8 @@ export function layoutFor(cx, cz) {
     const z = (cz + random()) * CHUNK_SIZE;
     if (roadDistance(x, z) > 1.7 && riverDistance(x, z) > 7.5 && naturalRim(x, z) < 1 && !insideBuilding(x, z, 0.3) && !isCutAway(x, z)) add(WILD_GRASS, 'grass', x, z, 0.8, 1.3);
   }
+  // Nothing grows on walls of rock. Removed at the end, so that all other plants stay where they were.
+  for (let i = props.length - 1; i >= 0; i--) if (props[i].kind === 'grass' && normalAt(props[i].x, props[i].z, up).y < STEEP) props.splice(i, 1);
   for (const [model, kind, x, z, turn, scale] of [...PLANTS, ...SITE_PLANTS]) {
     if (Math.floor(x / CHUNK_SIZE) === cx && Math.floor(z / CHUNK_SIZE) === cz) props.push({ model: `${model}_Color1`, kind, x, z, turn, scale });
   }
@@ -121,7 +125,7 @@ function choose(x, z, pick) {
   if (isOpened(x, z)) return null;
   if (nearDecoration(x, z, 1.8) || insideBuilding(x, z, 2)) return null;
   if (Math.hypot(x - VIEWPOINT.x, z - VIEWPOINT.z) < 9) return null;
-  if (normalAt(x, z, up).y < 0.72) return pick < 0.3 ? 'rock' : null;
+  if (normalAt(x, z, up).y < STEEP) return pick < 0.3 ? 'rock' : null;
 
   // Thick woods and open meadows take turns. The west becomes deep forest.
   const woods = smoothstep(0.38, 0.62, noise(x * 0.028 + 5, z * 0.028 + 70));

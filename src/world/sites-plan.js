@@ -63,9 +63,9 @@ const RUINS = [
   // The foot of the lever, and torches that wait to be lit. What moves or burns is added by gate.js and torches.js.
   ['column', LEVER.x, LEVER.z, { scale: [1, 0.72, 1], solid: 'wall' }],
   ...TORCHES.map(({ x, z }) => ['torch', x, z, { lift: 0.6, scale: 1.45, solid: 'wall' }]),
-  // Two low steps under the altar.
-  ['floor_tile_large', ALTAR.x, ALTAR.z, { y: COURT + 0.17, scale: 1.05, solid: 'slab' }],
-  ['floor_tile_large', ALTAR.x, ALTAR.z, { y: COURT + 0.32, turn: Math.PI / 4, scale: 0.85, solid: 'slab' }],
+  // Two low steps under the altar. Even where the upper one reaches past the lower, it is low enough to step on.
+  ['floor_tile_large', ALTAR.x, ALTAR.z, { y: COURT + 0.08, scale: 1.05, solid: 'slab' }],
+  ['floor_tile_large', ALTAR.x, ALTAR.z, { y: COURT + 0.23, turn: Math.PI / 4, scale: 0.85, solid: 'slab' }],
   ...tiles,
 ];
 

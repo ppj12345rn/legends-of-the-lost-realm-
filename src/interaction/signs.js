@@ -4,7 +4,9 @@ import { heightAt } from '../world/terrain.js';
 import { LABELS, SIGNS } from './objects-plan.js';
 
 /** Signs are small, so they are left out from further away than this. */
-const SHOWN = 48;
+const SHOWN = 40;
+/** The village is the busiest place, so its sign appears later. */
+const SHOWN_IN_VILLAGE = 30;
 /** The text closes when Aeren walks this far from the edge of the sign. */
 const LEAVE = 2.8;
 
@@ -29,6 +31,7 @@ export class Signs {
       mesh.castShadow = mesh.receiveShadow = true;
       mesh.updateMatrix();
       mesh.matrixAutoUpdate = false;
+      mesh.userData.shown = id === 'sign-village' ? SHOWN_IN_VILLAGE : SHOWN;
       this.group.add(mesh);
       solids.push({ kind: 'tree', geometry: new THREE.BoxGeometry(1.9, 2.3, 0.24).translate(0, 1, 0).applyMatrix4(mesh.matrix) });
       interactions.add({
@@ -54,7 +57,7 @@ export class Signs {
   }
 
   update(position) {
-    for (const mesh of this.group.children) mesh.visible = Math.hypot(mesh.position.x - position.x, mesh.position.z - position.z) < SHOWN;
+    for (const mesh of this.group.children) mesh.visible = Math.hypot(mesh.position.x - position.x, mesh.position.z - position.z) < mesh.userData.shown;
     if (this.#reading && this.#interactions.distanceTo(this.#interactions.get(this.#reading)) > LEAVE) this.close();
   }
 

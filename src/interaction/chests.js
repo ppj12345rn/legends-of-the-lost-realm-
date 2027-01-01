@@ -9,6 +9,8 @@ const OPEN_TIME = 0.9;
 const DELAY = 0.3;
 /** Lids and glows are left out from further away than this. */
 const SHOWN = 40;
+/** The same for someone this far above, such as in the courtyard over the secret room. */
+const SHOWN_BELOW = 4.5;
 
 /**
  * Treasure chests in the hidden places. The lower part belongs to the place (see sites-plan.js), only the lid moves.
@@ -58,7 +60,7 @@ export class Chests {
   update(elapsed, position) {
     for (const chest of this.#chests) {
       const [, x, z] = chest.item;
-      const near = Math.hypot(x - position.x, z - position.z) < SHOWN;
+      const near = Math.hypot(x - position.x, z - position.z) < SHOWN && Math.abs(position.y - chest.glow.position.y) < SHOWN_BELOW;
       if (near && !chest.lid && this.#sites.state === 'ready') {
         chest.lid = this.#sites.movingPart(`${chest.model}_lid`, chest.item, chest.hollow);
         this.group.add(chest.lid);

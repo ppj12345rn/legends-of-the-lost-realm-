@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { Vector3 } from 'three';
 import { SIGNS } from '../src/interaction/objects-plan.js';
 import { layoutFor } from '../src/world/forest-layout.js';
 import { BUILDINGS, DECORATIONS, insideBuilding } from '../src/world/village-plan.js';
 import { HOLLOWS, WALL, depthInside, hollowAt, roofOver } from '../src/world/hollows.js';
-import { ceilingOver, heightAt, hollowOf } from '../src/world/terrain.js';
+import { ceilingOver, heightAt, hollowOf, normalAt } from '../src/world/terrain.js';
 import { naturalRim, riverDistance, roadDistance, roadPoints } from '../src/world/world-map.js';
 
 const everything = [];
@@ -98,4 +99,9 @@ test('signs leave the roads free and nothing grows through them', () => {
     const near = everything.filter((prop) => prop.kind !== 'grass' && Math.hypot(prop.x - x, prop.z - z) < 1.6);
     assert.deepEqual(near, [], id);
   }
+});
+
+test('no grass grows on walls of rock', () => {
+  const steep = everything.filter(({ kind, x, z }) => kind === 'grass' && Math.hypot(x, z) > 40 && normalAt(x, z, new Vector3()).y < 0.72);
+  assert.equal(steep.length, 0);
 });

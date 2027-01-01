@@ -293,6 +293,8 @@ await check('with real touches, a house stops Aeren and the camera still turns',
 
 // From here the tests step the game directly, which is exact and much faster than real time.
 section = 'world';
+// The gate of the ruins starts closed. Part "objects" tests it. Until then the way is open, as the roads need it.
+await page.evaluate(() => { __game.interactions.get('lever').act(); __game.gate.update(5, __game.body.position); });
 await page.evaluate(() => {
   __game.loop.stop();
   const STEP = 1 / 60;
@@ -596,13 +598,13 @@ async function checkBudget(spots) {
         __game.beforeRender(1, 0);
         renderer.render(scene, view.camera);
         const { calls, triangles } = renderer.info.render;
-        most.calls = Math.max(most.calls, calls);
+        if (calls > most.calls) [most.calls, most.busiest] = [calls, `${x.toFixed(0)}, ${z.toFixed(0)}, yaw ${view.yaw.toFixed(1)}, ${__game.signs.group.children.filter((sign) => sign.visible).length} signs near`];
         if (triangles > most.triangles) [most.triangles, most.where] = [triangles, `${x.toFixed(0)}, ${z.toFixed(0)}`];
       }
     }
     return most;
   }, spots);
-  const text = `${worst.calls} draw calls, ${Math.round(worst.triangles / 1000)}k triangles at most, in ${spots.length * 12} views; heaviest at ${worst.where}`;
+  const text = `${worst.calls} draw calls, ${Math.round(worst.triangles / 1000)}k triangles at most, in ${spots.length * 12} views; heaviest at ${worst.where}, most calls at ${worst.busiest}`;
   assert.ok(worst.calls <= 100 && worst.triangles <= 150_000, text);
   return text;
 }
@@ -982,8 +984,6 @@ await check('the village stays within the drawing budget', async () => {
 });
 
 section = 'places';
-// The gate of the ruins starts closed. Part "objects" tests it, here the way is open.
-if (part === 'places') await page.evaluate(() => { __game.interactions.get('lever').act(); __game.gate.update(5, __game.body.position); });
 
 /** Waits for the models of the caves and ruins, then stands at a spot, on the floor of a hollow if there is one. */
 await page.evaluate(() => {
@@ -1334,6 +1334,11 @@ await check('the caves and ruins stay within the drawing budget', async () => {
 });
 
 section = 'objects';
+// A fresh start: everything is closed and asleep again.
+await page.goto('about:blank');
+await page.goto(`${server.resolvedUrls.local[0]}#test`);
+await page.waitForFunction(() => globalThis.__game, null, { timeout: 40_000 });
+await wait(500);
 
 /** Aeren beside a thing, `away` from its edge in direction `angle`, looking at it unless `look` adds a turn. */
 await page.evaluate(() => {
@@ -1751,6 +1756,29 @@ await check('with everything lit, open and awake, all places stay within the dra
   const state = await page.evaluate(() => [__game.torches.lit, __game.altar.power, __game.gate.isOpen]);
   assert.deepEqual(state, [4, 1, true]);
   return checkBudget(spots);
+});
+
+await check('the steps of the altar can be walked on from every side', async () => {
+  const missed = await page.evaluate(async () => {
+    __game.loop.stop();
+    const { body, settleAt } = __game;
+    const found = [];
+    for (let k = 0; k < 64; k++) {
+      for (const speed of [0.4, 1]) {
+        const angle = (k * Math.PI) / 32;
+        await settleAt(92 + Math.sin(angle) * 3.4, 25 + Math.cos(angle) * 3.4, 4.2);
+        let left = 9;
+        for (let i = 0; i < 180; i++) {
+          body.update(1 / 60, -Math.sin(angle) * speed, -Math.cos(angle) * speed);
+          left = Math.min(left, Math.hypot(body.position.x - 92, body.position.z - 25));
+        }
+        if (left > 1.7) found.push(`${k}: ${left.toFixed(1)}`);
+      }
+    }
+    return found;
+  });
+  assert.equal(missed.join('; '), '');
+  return '64 directions, walking and running';
 });
 
 await check('walking or jumping ends the reaching at once', async () => {

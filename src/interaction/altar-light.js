@@ -134,14 +134,14 @@ function ring(inner, outer, segments) {
 export function createEnergy() {
   const beam = (angle) => new THREE.PlaneGeometry(1.5, 9).rotateY(angle).translate(0, 5.6, 0);
   const geometry = mergeGeometries([
-    tag(ring(1.25, 2.9, 40), 'kind', [GROUND, 0, 0, 0]).translate(0, 0.4, 0),
+    tag(ring(1.25, 2.9, 40), 'kind', [GROUND, 0, 0, 0]).translate(0, 0.33, 0),
     tag(ring(1.05, 1.22, 36), 'kind', [RING, 0.5, 0.9, 0]),
     tag(ring(1.42, 1.56, 40), 'kind', [RING, -0.75, -0.65, 2.1]),
     tag(ring(1.82, 1.93, 44), 'kind', [RING, 0.22, 0.45, 4.2]),
     tag(beam(0), 'kind', [BEAM, 0, 0, 0]),
     tag(beam(Math.PI / 2), 'kind', [BEAM, 0, 0, 0]),
     tag(new THREE.PlaneGeometry(4.2, 4.2), 'kind', [HALO, 0, 0, 0]),
-    tag(ring(0.8, 1, 40), 'kind', [WAVE, 0, 0, 0]).translate(0, 0.3, 0),
+    tag(ring(0.8, 1, 40), 'kind', [WAVE, 0, 0, 0]).translate(0, 0.25, 0),
   ]);
   geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 4, 0), 9);
   const mesh = new THREE.Mesh(geometry, new THREE.ShaderMaterial({
