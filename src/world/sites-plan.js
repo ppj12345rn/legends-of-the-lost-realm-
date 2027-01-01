@@ -76,8 +76,8 @@ const CAVE = [
   rock('Rock_3_R', -99.3, -93.6, 0.4, [0.8, 1.7, 0.8]), rock('Rock_3_N', -97.2, -98, 2, [0.7, 1.2, 0.7]), rock('Rock_1_J', -88.6, -99, 1, [0.6, 0.9, 0.6]),
   rock('Rock_3_Q', -91.4, -93.4, 3, [0.55, 1.1, 0.55]),
   rock('Rock_2_D', -99.2, -90.8, 1, 1.1), rock('Rock_1_G', -87.3, -88.4, 2, 1.2),
-  ['barrel_large', -72.2, -89.6, { solid: 'wall' }], ['box_large', -72.7, -87.2, { turn: 0.5, solid: 'wall' }], ['box_large', -74.3, -86.1, { turn: 1.2, scale: 0.8, solid: 'wall' }],
-  ['candle_triple', -72.7, -87.2, { lift: 1.5 }],
+  ['barrel_large', -71.7, -90, { solid: 'wall' }], ['box_large', -71.9, -86.8, { turn: 0.5, solid: 'wall' }], ['box_large', -74.3, -86.1, { turn: 1.2, scale: 0.8, solid: 'wall' }],
+  ['candle_triple', -71.9, -86.8, { lift: 1.5 }],
 ];
 
 const FALLS = [

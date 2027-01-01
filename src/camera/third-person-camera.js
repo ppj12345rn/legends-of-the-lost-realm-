@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { SITES } from '../world/sites-plan.js';
 import { ceilingOver, heightAt, waterAt } from '../world/terrain.js';
 
 const TARGET_HEIGHT = 1.5;
@@ -14,6 +15,14 @@ const NEAR = 0.1;
 const CAVE_DISTANCE = 4.6;
 /** Space between the camera and a ceiling. */
 const CEILING_GAP = 0.3;
+/** Around caves and ruins the camera looks this many seconds ahead, so it starts to move in before something blocks it. */
+const LOOK_AHEAD = [0.12, 0.24, 0.36, 0.48];
+/** How far outside such a place the looking ahead begins. */
+const SITE_MARGIN = 12;
+/** Fastest turn, in radians per second, that is carried on when looking ahead. */
+const MAX_TURN = 5;
+/** Speed, in units per second, at which the camera moves in for something it will meet. */
+const MOVE_IN = 7;
 
 /** Orbits the player, follows smoothly and moves in front of obstacles. */
 export class ThirdPersonCamera {
@@ -30,6 +39,10 @@ export class ThirdPersonCamera {
   #direction = new THREE.Vector3();
   #from = new THREE.Vector3();
   #to = new THREE.Vector3();
+  #last = new THREE.Vector3();
+  #lastYaw = Math.PI;
+  #ahead = new THREE.Vector3();
+  #aheadDirection = new THREE.Vector3();
 
   constructor(collision, start) {
     this.#collision = collision;
@@ -72,6 +85,7 @@ export class ThirdPersonCamera {
 
   update(elapsed, player) {
     const target = this.#target;
+    this.#last.copy(target);
     target.x = THREE.MathUtils.damp(target.x, player.x, 16, elapsed);
     target.z = THREE.MathUtils.damp(target.z, player.z, 16, elapsed);
     target.y = THREE.MathUtils.damp(target.y, player.y + TARGET_HEIGHT, 9, elapsed);
@@ -81,8 +95,10 @@ export class ThirdPersonCamera {
     const direction = this.#direction.set(Math.sin(this.yaw) * flat, Math.sin(this.pitch), Math.cos(this.yaw) * flat);
     const free = this.#freeDistance(target, direction, this.distance);
     // Under the sky it moves in at once, so nothing blocks the view. In caves that would jolt, so it glides in quickly.
-    const rate = free < this.#shownDistance ? THREE.MathUtils.lerp(90, 20, this.indoors) : 5;
-    this.#shownDistance = THREE.MathUtils.damp(this.#shownDistance, free, rate, elapsed);
+    const soon = Math.min(free, this.#distanceAhead(target, direction, elapsed));
+    this.#lastYaw = this.yaw;
+    this.#shownDistance = THREE.MathUtils.damp(this.#shownDistance, soon, soon < this.#shownDistance ? 15 : 5, elapsed);
+    if (free < this.#shownDistance) this.#shownDistance = THREE.MathUtils.damp(this.#shownDistance, free, THREE.MathUtils.lerp(90, 20, this.indoors), elapsed);
     // Loose things may cross the view for a moment in caves, but solid rock never does.
     if (this.#shownDistance > free) this.#shownDistance = this.indoors ? Math.min(this.#shownDistance, this.#freeDistance(target, direction, this.distance, true)) : free;
 
@@ -105,6 +121,22 @@ export class ThirdPersonCamera {
   /** Shown distance to the player, used to hide the model when it would fill the screen. */
   get shownDistance() {
     return this.#shownDistance;
+  }
+
+  /** Room for the camera where the player will be in a moment. Only looked up around caves and ruins; elsewhere there is no limit. */
+  #distanceAhead(target, direction, elapsed) {
+    if (!elapsed || !SITES.some(({ center: [x, z], radius }) => Math.hypot(target.x - x, target.z - z) < radius + SITE_MARGIN)) return Infinity;
+    const turn = THREE.MathUtils.clamp((this.yaw - this.#lastYaw) / elapsed, -MAX_TURN, MAX_TURN);
+    const flat = Math.cos(this.pitch);
+    let free = Infinity;
+    for (const seconds of LOOK_AHEAD) {
+      const yaw = this.yaw + turn * seconds;
+      const ahead = this.#ahead.copy(target).addScaledVector(this.#last, -1).multiplyScalar(seconds / elapsed).add(target);
+      // Aeren cannot walk through things, so what would be seen from behind them does not matter.
+      if (this.#collision.clearFraction(target, ahead) < 1) break;
+      free = Math.min(free, this.#freeDistance(ahead, this.#aheadDirection.set(Math.sin(yaw) * flat, direction.y, Math.cos(yaw) * flat), this.distance) + MOVE_IN * (seconds - LOOK_AHEAD[0]));
+    }
+    return free;
   }
 
   /** Checks the middle and the sides of the view. */

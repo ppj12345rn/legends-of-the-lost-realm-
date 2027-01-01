@@ -1076,10 +1076,103 @@ for (const [name, way] of Object.entries(WAYS)) {
     assert.ok(!result.stuck, result.stuck);
     assert.equal([...new Set(result.problems)].slice(0, 6).join('; '), '');
     assert.ok(result.hidden < result.frames * 0.02, `Aeren was hidden in ${result.hidden} of ${result.frames} frames`);
-    assert.ok(result.jump < 1.5, `the camera jumped ${result.jump.toFixed(2)} units in one frame at ${result.jumpAt}`);
+    assert.ok(result.jump < 0.85, `the camera jumped ${result.jump.toFixed(2)} units in one frame at ${result.jumpAt}`);
     return `both ways; camera at least ${result.closest.toFixed(1)} away, at most ${result.jump.toFixed(2)} units of movement in a frame`;
   });
 }
+
+await check('the camera moves smoothly through the tunnel of the hidden garden, however it is held', async () => {
+  const result = await page.evaluate((way) => {
+    const { body, view, enter, run, cameraProblem, beforeRender } = __game;
+    const report = { jump: 0, problems: [], passes: 0 };
+    const [pitch, distance] = [view.pitch, view.distance];
+    for (const points of [way, [...way].reverse()]) {
+      for (const turn of [-2.4, -1.6, -0.8, 0, 0.8, 1.6, 2.4, Math.PI]) {
+        for (const tilt of [0.1, 0.32, 0.7]) {
+          enter(...points[0]);
+          view.pitch = tilt;
+          // Held still while Aeren walks, so every bit of movement comes from the camera itself.
+          view.yaw = Math.atan2(points[0][0] - points[1][0], points[0][1] - points[1][1]) + turn;
+          for (let k = 0; k < 90; k++) beforeRender(1, 1 / 30);
+          const from = view.camera.position.clone();
+          for (const [x, z] of points.slice(1)) {
+            for (let time = 0; time < 360 && Math.hypot(x - body.position.x, z - body.position.z) > 0.35; time++) {
+              const [dx, dz] = [x - body.position.x, z - body.position.z];
+              const length = Math.hypot(dx, dz);
+              from.copy(view.camera.position);
+              run(1 / 60, dx / length, dz / length);
+              beforeRender(1, 1 / 60);
+              const jump = from.distanceTo(view.camera.position);
+              const spot = `${body.position.x.toFixed(1)}, ${body.position.z.toFixed(1)}, turned ${turn.toFixed(1)}, tilt ${tilt}`;
+              if (jump > report.jump) [report.jump, report.jumpAt] = [jump, spot];
+              const problem = cameraProblem();
+              if (problem) report.problems.push(`${problem} at ${spot}`);
+            }
+            if (Math.hypot(x - body.position.x, z - body.position.z) > 0.35) report.problems.push(`stuck on the way to ${x}, ${z}`);
+          }
+          report.passes++;
+        }
+      }
+    }
+    [view.pitch, view.distance] = [pitch, distance];
+    return report;
+  }, [[104, -11], [104, -17], [104.2, -20], [104, -25], [104, -30]]);
+  assert.equal(result.problems.slice(0, 4).join('; '), '');
+  assert.ok(result.jump < 0.6, `the camera jumped ${result.jump.toFixed(2)} units at ${result.jumpAt}`);
+  return `${result.passes} passes in and out; at most ${result.jump.toFixed(2)} units of movement in a frame`;
+});
+
+await check('the corner with the barrel in the forest cave holds nobody', async () => {
+  const result = await page.evaluate(() => {
+    const { body, enter, run, collision, terrain } = __game;
+    const report = { spots: 0, worst: 16, closed: 0, touched: 0, reached: 99 };
+    const directions = Array.from({ length: 16 }, (_, k) => [Math.sin((k * Math.PI) / 8), Math.cos((k * Math.PI) / 8)]);
+    enter(-75, -89);
+    const spot = body.position.clone();
+    for (let x = -73.6; x <= -70.4; x += 0.15) {
+      for (let z = -92; z <= -88; z += 0.15) {
+        spot.set(x, terrain.heightAt(x, z, -99), z);
+        const pushed = spot.clone();
+        collision.resolve(pushed, 0.38, 1, spot.clone());
+        if (Math.hypot(pushed.x - x, pushed.z - z) > 0.02 || spot.y > 3) continue;
+        report.spots++;
+        let ways = 0;
+        for (const [dx, dz] of directions) {
+          enter(x, z);
+          run(0.8, dx, dz);
+          if (Math.hypot(body.position.x - x, body.position.z - z) > 1.5) ways++;
+        }
+        report.worst = Math.min(report.worst, ways);
+        if (!ways) report.closed++;
+      }
+    }
+    // Walking and jumping at the corner from every side of the room must never end inside it.
+    for (const jump of [false, true]) {
+      for (const [dx, dz] of directions) {
+        enter(-71.7 - dx * 2.2, -90 - dz * 2.2);
+        if (!terrain.hollowOf(body.position.x, body.position.z, body.position.y + 1) || body.position.y > 3) continue;
+        run(1.5, dx, dz, (step) => jump && step % 30 === 0 && body.requestJump());
+        report.touched++;
+        const { x, z } = body.position;
+        report.reached = Math.min(report.reached, Math.hypot(x + 71.4, z + 90.6));
+        let out = 0;
+        const from = body.position.clone();
+        for (const [ox, oz] of directions) {
+          body.position.copy(from);
+          body.previous.copy(from);
+          body.velocity.set(0, 0, 0);
+          run(0.8, ox, oz);
+          if (Math.hypot(body.position.x - from.x, body.position.z - from.z) > 1.5) out++;
+        }
+        if (!out) report.closed++;
+        report.worst = Math.min(report.worst, out);
+      }
+    }
+    return report;
+  });
+  assert.equal(result.closed, 0, JSON.stringify(result));
+  return `${result.spots} spots and ${result.touched} runs at it, 16 directions each; at least ${result.worst} ways out everywhere; closest to the old gap ${result.reached.toFixed(1)}`;
+});
 
 await check('nobody gets out through the walls, and the camera stays inside, however one moves and looks', async () => {
   const result = await page.evaluate(() => {

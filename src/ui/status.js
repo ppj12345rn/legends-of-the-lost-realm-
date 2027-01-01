@@ -1,5 +1,5 @@
 /** Shown on screen, so that it is clear which version is running. Change it with every release. */
-const RELEASE = 'Phase 2.4';
+const RELEASE = 'Phase 2.4.1';
 
 /** Small technical readout for testing performance on a real phone. */
 export function createStatus(renderer) {
