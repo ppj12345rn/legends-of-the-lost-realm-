@@ -1,3 +1,6 @@
+/** Shown on screen, so that it is clear which version is running. Change it with every release. */
+const RELEASE = 'Phase 2.2';
+
 /** Small technical readout for testing performance on a real phone. */
 export function createStatus(renderer) {
   const element = document.getElementById('status');
@@ -11,6 +14,7 @@ export function createStatus(renderer) {
     if (time < 0.5) return;
     const { calls, triangles } = renderer.info.render;
     element.textContent = [
+      RELEASE,
       `${Math.round(frames / time)} FPS`,
       `${calls} draws`,
       `${Math.round(triangles / 1000)}k triangles`,
