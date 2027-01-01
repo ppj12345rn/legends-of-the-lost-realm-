@@ -1127,6 +1127,7 @@ await check('the corner with the barrel in the forest cave holds nobody', async 
     const { body, enter, run, collision, terrain } = __game;
     const report = { spots: 0, worst: 16, closed: 0, touched: 0, reached: 99 };
     const directions = Array.from({ length: 16 }, (_, k) => [Math.sin((k * Math.PI) / 8), Math.cos((k * Math.PI) / 8)]);
+    if (__game.sites.state !== 'ready') throw new Error('the barrel is not there yet: run the whole part');
     enter(-75, -89);
     const spot = body.position.clone();
     for (let x = -73.6; x <= -70.4; x += 0.15) {
