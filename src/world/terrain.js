@@ -3,6 +3,7 @@ import { noise } from './random.js';
 import { brightnessAt, daylightOn, insideNormal, lightAt } from './cave-light.js';
 import { HOLLOWS, WALL, depthInside, hollowAt, roofOver, within } from './hollows.js';
 import { SQUARE } from './village-plan.js';
+import { finish } from './work.js';
 import {
   CAVE_HILL, CLEARING_RADIUS, GARDEN_RING, PLACES, POND, POOL, VIEWPOINT, WORLD_HALF,
   clearingPathDistance, mix, naturalRim, rimDistance, rimSide, riverDepth, riverDistance, riverLevel, roadDistance, smoothstep, squareDistance,
@@ -270,7 +271,10 @@ function paintInside(hollow, x, y, z, normal, color, ready = true) {
  * The visible ground of one chunk. Chunks at the border are cut off at the end of the world. The floors and ceilings under
  * a roof come first, and `userData.inside` tells how many corners they have, so that they can be left out, see batch.js.
  */
-export function createGround(cx, cz) {
+export const createGround = (cx, cz) => finish(groundSteps(cx, cz));
+
+/** The same in small steps, see work.js. */
+export function* groundSteps(cx, cz) {
   const [x0, x1] = range(cx);
   const [z0, z1] = range(cz);
   const row = x1 - x0 + 1;
@@ -285,6 +289,7 @@ export function createGround(cx, cz) {
   };
   const onFloors = (px, pz) => sample(floors, px, pz);
   for (let z = z0; z <= z1; z++) {
+    yield;
     for (let x = x0; x <= x1; x++) {
       const y = floors[cellAt(x, z)];
       slopeOf(onFloors, x, z, normal);
@@ -310,7 +315,7 @@ export function createGround(cx, cz) {
       (number ? mesh.inside : mesh.index).push(a, c, b, b, c, d);
     }
   }
-  addRoofs(mesh, push, normal, color, x0, x1, z0, z1);
+  yield* addRoofs(mesh, push, normal, color, x0, x1, z0, z1);
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(mesh.positions, 3));
   geometry.setAttribute('normal', new THREE.Float32BufferAttribute(mesh.normals, 3));
@@ -342,7 +347,7 @@ function hollowBeside(x, z) {
 }
 
 /** Over each hollow: the old surface, the ceiling under it, and the rock face above its mouth. */
-function addRoofs(mesh, push, normal, color, x0, x1, z0, z1) {
+function* addRoofs(mesh, push, normal, color, x0, x1, z0, z1) {
   const made = new Map();
   const once = (key, make) => {
     if (!made.has(key)) made.set(key, make());
@@ -374,6 +379,7 @@ function addRoofs(mesh, push, normal, color, x0, x1, z0, z1) {
     for (let x = x0; x < x1; x++) {
       const number = roofed[cellAt(x, z)];
       if (!number) continue;
+      if (x % 4 === 0) yield;
       const hollow = HOLLOWS[number - 1];
       const [a, b, c, d] = [[x, z], [x + 1, z], [x, z + 1], [x + 1, z + 1]];
       mesh.index.push(top(...a), top(...c), top(...b), top(...b), top(...c), top(...d));

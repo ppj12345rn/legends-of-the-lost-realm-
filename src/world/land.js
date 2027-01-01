@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { markGroups } from './batch.js';
+import { join } from './work.js';
 
 // A far chunk is one mesh: the ground, then its plants and rocks, then its buildings. Nothing in it moves or can be
 // used, and collision knows nothing of it. The texture coordinates say which texture a vertex belongs to.
@@ -24,19 +24,43 @@ export function createLandMaterial(forestMap, villageMap) {
   return material;
 }
 
-/** Joins the parts of a far chunk. `plants` and `town` may be null. The ground comes first, so it can be drawn alone. */
-export function joinLand(ground, plants, town) {
-  const count = ground.getAttribute('position').count;
-  ground.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(count * 2).fill(NO_TEXTURE), 2));
-  const parts = [ground];
+/**
+ * Joins the parts of a far chunk in small steps, see work.js. `plants` and `town` may be null. The ground comes first, so
+ * it can be drawn alone. It may be in use already, so it is not changed.
+ */
+export function* joinLand(ground, plants, town) {
+  const land = new THREE.BufferGeometry();
+  const vertices = ground.getAttribute('position').count;
+  for (const name of ['position', 'normal', 'color']) land.setAttribute(name, ground.getAttribute(name));
+  land.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(vertices * 2).fill(NO_TEXTURE), 2));
+  land.setIndex(ground.getIndex());
+  Object.assign(land.userData, { inside: ground.userData.inside });
+  const parts = [land];
   for (const [part, shift] of [[plants, 0], [town, SECOND_TEXTURE]]) {
     if (!part) continue;
     const uv = part.getAttribute('uv');
     for (let i = 0; shift && i < uv.count; i++) uv.setXY(i, uv.getX(i) + shift, uv.getY(i) + shift);
     part.setAttribute('color', new THREE.BufferAttribute(new Float32Array(uv.count * 3).fill(1), 3));
     parts.push(part);
+    yield;
   }
-  const geometry = mergeGeometries(parts);
-  markGroups(geometry, [[ground], plants ? [plants] : [], town ? [town] : []]);
+  const geometry = yield* join(parts);
+  geometry.userData.plants = plants ? { first: vertices, count: plants.getAttribute('position').count } : null;
+  markGroups(geometry, [[land], plants ? [plants] : [], town ? [town] : []]);
+  return geometry;
+}
+
+/** The plants of a joined chunk as a geometry of its own, which shares its arrays. Null where there are none. */
+export function plantsOf({ attributes, index, userData }) {
+  if (!userData.plants) return null;
+  const { first, count } = userData.plants;
+  const geometry = new THREE.BufferGeometry();
+  for (const name of ['position', 'normal', 'uv']) {
+    const { array, itemSize } = attributes[name];
+    geometry.setAttribute(name, new THREE.BufferAttribute(array.subarray(first * itemSize, (first + count) * itemSize), itemSize));
+  }
+  const { start, count: corners } = userData.groups[1];
+  geometry.setIndex(new THREE.BufferAttribute(index.array.subarray(start, start + corners), 1));
+  geometry.userData.first = first;
   return geometry;
 }

@@ -2,6 +2,7 @@ import { Vector3 } from 'three';
 import { createRandom, noise } from './random.js';
 import { CHUNK_SIZE, isCutAway, normalAt } from './terrain.js';
 import { SITE_PLANTS } from './sites-plan.js';
+import { finish } from './work.js';
 import { PLANTS, insideBuilding, nearDecoration } from './village-plan.js';
 import { PLACES, VIEWPOINT, WORLD_HALF, clearingPathDistance, naturalRim, rimSide, riverDistance, roadDistance, smoothstep } from './world-map.js';
 
@@ -67,7 +68,10 @@ const GRASS_PER_CHUNK = 14;
 const STEEP = 0.72;
 
 /** Every plant and rock in one chunk. Always the same for the same chunk. */
-export function layoutFor(cx, cz) {
+export const layoutFor = (cx, cz) => finish(layoutSteps(cx, cz));
+
+/** The same in small steps, see work.js. */
+export function* layoutSteps(cx, cz) {
   if (Math.abs(cx + 0.5) < 2 && Math.abs(cz + 0.5) < 2) return clearing.get(`${cx},${cz}`) ?? [];
   const random = createRandom((cx + 64) * 7919 + (cz + 64) * 104729);
   const props = [];
@@ -87,9 +91,11 @@ export function layoutFor(cx, cz) {
       if (kind === 'boulder') add(LARGE_ROCKS, 'rock', x, z, 0.6, 0.85);
       if (kind === 'rock') add(SMALL_ROCKS, 'rock', x, z, 0.8, 1.3);
       if (kind === 'bush') add(BUSHES, 'bush', x, z, 0.85, 1.35);
+      if (ix % 2) yield;
     }
   }
   for (let i = 0; i < GRASS_PER_CHUNK; i++) {
+    if (i % 7 === 0) yield;
     const x = (cx + random()) * CHUNK_SIZE;
     const z = (cz + random()) * CHUNK_SIZE;
     if (roadDistance(x, z) > 1.7 && riverDistance(x, z) > 7.5 && naturalRim(x, z) < 1 && !insideBuilding(x, z, 0.3) && !isCutAway(x, z)) add(WILD_GRASS, 'grass', x, z, 0.8, 1.3);

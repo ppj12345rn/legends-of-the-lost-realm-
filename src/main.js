@@ -39,6 +39,7 @@ async function start() {
     onQuality: (level) => {
       setMaxPixelRatio(QUALITY[level].pixelRatio);
       world.setQuality(QUALITY[level]);
+      world.prewarm(renderer);
     },
   });
   createRotateNotice();

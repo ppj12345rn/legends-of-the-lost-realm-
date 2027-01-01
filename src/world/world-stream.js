@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { drawGroupsInView, markGroups, showGroups } from './batch.js';
-import { createLandMaterial, joinLand } from './land.js';
+import { createLandMaterial, joinLand, plantsOf } from './land.js';
 import { castLightShadow } from './props.js';
-import { CHUNK_SIZE, createGround } from './terrain.js';
+import { CHUNK_SIZE, groundSteps } from './terrain.js';
+import { Work, finish } from './work.js';
 import { WORLD_HALF } from './world-map.js';
 
 const FIRST = Math.floor(-WORLD_HALF / CHUNK_SIZE);
@@ -11,16 +12,28 @@ const LAST = Math.ceil(WORLD_HALF / CHUNK_SIZE) - 1;
 const NEAR = 25;
 /** This close, chunks are finished at once, whatever it costs, so nobody walks into nothing. */
 const ESSENTIAL = 12;
+/** Closer than this, building gets more time. */
+const SOON = 19;
+/** Ground this far inside the view is no longer hidden by the haze. */
+const HAZE = 7;
 /** Chunks are kept a little longer than needed, so walking back and forth does not rebuild them. */
 const SLACK = 10;
 const CHECK_EVERY = 1;
+/** Chunks in the direction Aeren runs are built before those behind. */
+const LOOK_AHEAD = 6;
+/** Milliseconds of building per frame when nobody else shares the time. */
+const BUDGET = 4;
 
-/** Builds the world around the player piece by piece and removes what is left behind. */
+/** Builds the world around the player in small steps and removes what is left behind. */
 export class WorldStream {
   group = new THREE.Group();
-  stats = { built: 0, removed: 0, slowest: 0 };
+  /** `late` counts chunks that had to be finished at once, because the player was already beside them. */
+  stats = { built: 0, removed: 0, slowest: 0, late: 0 };
   #chunks = new Map();
+  /** What is to be built, most urgent first. A job that was begun goes on where it stopped. */
   #queue = [];
+  /** What is no longer needed, as functions that remove it. */
+  #leaving = [];
   #props;
   #village;
   #collision;
@@ -30,6 +43,7 @@ export class WorldStream {
   #view = 70;
   #grass = true;
   #checked = { x: Infinity, z: Infinity };
+  #work = new Work();
 
   constructor(props, village, collision) {
     this.group.name = 'World';
@@ -43,6 +57,11 @@ export class WorldStream {
     return this.#chunks.size;
   }
 
+  /** Every material that a chunk can have. */
+  get materials() {
+    return [this.#ground, this.#land, this.#props.material, this.#village.material];
+  }
+
   /** True when full models and collision exist everywhere within `reach`. */
   isReady({ x, z }, reach) {
     for (const [dx, dz] of [[0, 0], [reach, 0], [-reach, 0], [0, reach], [0, -reach]]) {
@@ -52,6 +71,11 @@ export class WorldStream {
     return true;
   }
 
+  /** True when there is ground to see at this spot. */
+  hasGround(x, z) {
+    return this.#chunks.has(`${Math.floor(x / CHUNK_SIZE)},${Math.floor(z / CHUNK_SIZE)}`);
+  }
+
   setView(distance, grass) {
     this.#view = distance;
     this.#grass = grass;
@@ -59,30 +83,66 @@ export class WorldStream {
     for (const { plants } of this.#chunks.values()) if (plants) showGroups(plants.geometry, grass ? 2 : 1);
   }
 
-  /** Call once per frame. Builds at most one piece, unless the player is right beside it. */
-  update({ x, z }) {
-    if (Math.hypot(x - this.#checked.x, z - this.#checked.z) > CHECK_EVERY) this.#check(x, z);
-    while (this.#queue.length) {
-      const essential = this.#queue[0].distance < ESSENTIAL;
-      this.#build(this.#queue.shift());
-      if (!essential) break;
+  /** Call once per frame. Builds for as long as `work` has time, and longer only if the player is right beside a gap. */
+  update({ x, z }, work = null) {
+    if (!work) {
+      work = this.#work;
+      work.begin(BUDGET);
     }
+    this.secure({ x, z });
+    this.#leaving.shift()?.();
+    if (this.#queue.length && work.hasTime && work.run(this.#queue[0].steps)) this.#queue.shift();
+    this.stats.slowest = Math.max(this.stats.slowest, work.stats.slowest);
+  }
+
+  /** Makes sure that nothing is missing right beside a spot. The rest is left to update(). */
+  secure({ x, z }) {
+    if (Math.hypot(x - this.#checked.x, z - this.#checked.z) > CHECK_EVERY) this.#check(x, z);
+    for (let i = 0; i < this.#queue.length; i++) {
+      const { near, distance, steps } = this.#queue[i];
+      if (!near || distance >= ESSENTIAL) continue;
+      this.stats.late++;
+      this.#queue.splice(i--, 1);
+      finish(steps);
+    }
+  }
+
+  /** True while something is missing that Aeren could soon bump into, or see through the haze. */
+  get isUrgent() {
+    return this.#queue.some(({ kind, distance }) => (kind === 'near' && distance < SOON) || (kind === 'far' && distance < this.#view - HAZE));
   }
 
   /** Builds everything around a spot at once, for the start and after a long move. */
   settle({ x, z }) {
     this.#check(x, z);
-    while (this.#queue.length) this.#build(this.#queue.shift());
+    while (this.#leaving.length) this.#leaving.shift()();
+    while (this.#queue.length) finish(this.#queue.shift().steps);
   }
 
   #check(x, z) {
+    const { x: lastX, z: lastZ } = this.#checked;
+    const moved = Math.hypot(x - lastX, z - lastZ);
+    // A point a little ahead on Aeren's way. After a jump there is no way.
+    const ahead = moved > 0.1 && moved < 5 ? LOOK_AHEAD / moved : 0;
+    const [aheadX, aheadZ] = ahead ? [x + (x - lastX) * ahead, z + (z - lastZ) * ahead] : [x, z];
     this.#checked = { x, z };
+    const begun = new Map(this.#queue.map((job) => [job.name, job.steps]));
+    this.#queue = [];
+    this.#leaving = [];
+    const plan = (kind, cx, cz, distance, make) => {
+      const name = `${kind} ${cx},${cz}`;
+      const near = kind === 'near';
+      const urgency = Math.min(distance, distanceTo({ cx, cz }, aheadX, aheadZ)) + (near ? 0 : 1000);
+      this.#queue.push({ name, kind, near, distance, urgency, steps: begun.get(name) ?? make() });
+    };
     for (const chunk of this.#chunks.values()) {
       const distance = distanceTo(chunk, x, z);
-      if (distance > this.#view + SLACK) this.#remove(chunk);
-      else if (chunk.near && distance > NEAR + SLACK) this.#removeNear(chunk);
+      if (distance > this.#view + SLACK) this.#leaving.push(() => this.#remove(chunk));
+      else if (chunk.near && distance > NEAR + SLACK) {
+        if (isJoined(chunk.land)) this.#leaving.push(() => this.#removeNear(chunk));
+        else plan('back', chunk.cx, chunk.cz, distance, () => this.#buildBack(chunk));
+      }
     }
-    this.#queue = [];
     const reach = Math.ceil(this.#view / CHUNK_SIZE);
     const [mx, mz] = [Math.floor(x / CHUNK_SIZE), Math.floor(z / CHUNK_SIZE)];
     for (let cz = Math.max(mz - reach, FIRST); cz <= Math.min(mz + reach, LAST); cz++) {
@@ -91,40 +151,67 @@ export class WorldStream {
         if (distance > this.#view) continue;
         const chunk = this.#chunks.get(`${cx},${cz}`);
         const near = distance <= NEAR;
-        if (!chunk || (near && !chunk.near)) this.#queue.push({ cx, cz, near, distance });
+        if (!chunk || (near && !chunk.near)) plan(near ? 'near' : 'far', cx, cz, distance, () => (near ? this.#buildNear(cx, cz) : this.#buildFar(cx, cz)));
       }
     }
-    this.#queue.sort((a, b) => a.distance - b.distance);
+    this.#queue.sort((a, b) => a.urgency - b.urgency);
   }
 
-  #build({ cx, cz, near }) {
-    const started = performance.now();
+  // The builders pause often. Nothing can be seen or bumped into before a piece is complete.
+
+  *#buildFar(cx, cz) {
+    const land = yield* this.#joined(cx, cz, yield* groundSteps(cx, cz));
+    const chunk = { key: `${cx},${cz}`, cx, cz, near: false };
+    this.#chunks.set(chunk.key, chunk);
+    chunk.land = this.#add(land, this.#land);
+    drawGroupsInView(chunk.land);
+    this.stats.built++;
+  }
+
+  *#buildNear(cx, cz) {
     const key = `${cx},${cz}`;
     let chunk = this.#chunks.get(key);
+    // Chunks that start near skip the light version until the player walks away.
+    const ground = chunk ? null : yield* groundSteps(cx, cz);
+    const { plants, solids } = yield* this.#props.near(cx, cz, chunk && isJoined(chunk.land) ? plantsOf(chunk.land.geometry) : null);
+    const town = yield* this.#village.near(cx, cz);
+    const allSolids = [...solids, ...town.solids];
+    yield* this.#collision.prepare(allSolids);
     if (!chunk) {
-      chunk = { key, cx, cz, near: false };
+      chunk = { key, cx, cz };
       this.#chunks.set(key, chunk);
-      // Chunks that start near skip the light version until the player walks away.
-      if (near) this.#addGround(chunk);
-      else this.#addFar(chunk);
-    }
-    if (near) {
-      const { plants, solids } = this.#props.near(cx, cz);
-      chunk.near = true;
-      chunk.plants = this.#add(plants, this.#props.material);
-      if (chunk.plants) {
-        castLightShadow(chunk.plants);
-        if (plants.userData.groups) drawGroupsInView(chunk.plants);
-        showGroups(plants, this.#grass ? 2 : 1);
+      chunk.land = this.#add(ground, this.#ground);
+      if (ground.userData.inside) {
+        markGroups(ground, [[ground]]);
+        drawGroupsInView(chunk.land);
       }
-      const town = this.#village.near(cx, cz);
-      chunk.town = this.#add(town.geometry, this.#village.material);
-      if (chunk.town) castLightShadow(chunk.town);
-      this.#showFar(chunk, false);
-      this.#collision.add(key, [...solids, ...town.solids]);
     }
+    chunk.near = true;
+    chunk.plants = this.#add(plants, this.#props.material);
+    if (chunk.plants) {
+      castLightShadow(chunk.plants);
+      if (plants.userData.groups) drawGroupsInView(chunk.plants);
+      showGroups(plants, this.#grass ? 2 : 1);
+    }
+    chunk.town = this.#add(town.geometry, this.#village.material);
+    if (chunk.town) castLightShadow(chunk.town);
+    this.#showFar(chunk, false);
+    this.#collision.add(key, allSolids);
     this.stats.built++;
-    this.stats.slowest = Math.max(this.stats.slowest, performance.now() - started);
+  }
+
+  /** The light version of a chunk that never had one. Until it is ready, the full models stay. */
+  *#buildBack(chunk) {
+    const land = yield* this.#joined(chunk.cx, chunk.cz, chunk.land.geometry);
+    this.#discard(chunk, 'land');
+    chunk.land = this.#add(land, this.#land);
+    drawGroupsInView(chunk.land);
+    this.#removeNear(chunk);
+  }
+
+  *#joined(cx, cz, ground) {
+    const plants = yield* this.#props.far(cx, cz);
+    return yield* joinLand(ground, plants, yield* this.#village.far(cx, cz));
   }
 
   #add(geometry, material) {
@@ -140,25 +227,7 @@ export class WorldStream {
     this.#discard(chunk, 'plants', 'town');
     this.#collision.remove(chunk.key);
     chunk.near = false;
-    if (!isJoined(chunk.land)) this.#addFar(chunk);
     this.#showFar(chunk, true);
-  }
-
-  #addGround(chunk) {
-    const ground = createGround(chunk.cx, chunk.cz);
-    chunk.land = this.#add(ground, this.#ground);
-    if (!ground.userData.inside) return;
-    markGroups(ground, [[ground]]);
-    drawGroupsInView(chunk.land);
-  }
-
-  #addFar(chunk) {
-    const { cx, cz } = chunk;
-    const ground = chunk.land?.geometry ?? createGround(cx, cz);
-    const joined = joinLand(ground, this.#props.far(cx, cz), this.#village.far(cx, cz));
-    this.#discard(chunk, 'land');
-    chunk.land = this.#add(joined, this.#land);
-    drawGroupsInView(chunk.land);
   }
 
   /** Shows a chunk with its light models, or only its ground while the full ones stand there. */
@@ -173,6 +242,7 @@ export class WorldStream {
     this.#discard(chunk, 'land', 'plants', 'town');
     if (chunk.near) this.#collision.remove(chunk.key);
     this.#chunks.delete(chunk.key);
+    this.#props.forget(chunk.cx, chunk.cz);
     this.stats.removed++;
   }
 

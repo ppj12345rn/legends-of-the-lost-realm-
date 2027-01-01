@@ -9,12 +9,15 @@ export class ModelKit {
     scene.updateMatrixWorld(true);
     scene.traverse((node) => {
       if (!node.isMesh) return;
-      this.#models.set(node.name, { geometry: node.geometry.clone().applyMatrix4(node.matrixWorld), map: node.material.map, origin: new THREE.Vector3().setFromMatrixPosition(node.matrixWorld) });
+      // Each model is made ready when it is first needed, which spreads that work.
+      this.#models.set(node.name, { node, geometry: null, map: node.material.map, origin: new THREE.Vector3().setFromMatrixPosition(node.matrixWorld) });
     });
   }
 
   geometry(name) {
-    return this.#models.get(name).geometry.clone();
+    const model = this.#models.get(name);
+    model.geometry ??= model.node.geometry.clone().applyMatrix4(model.node.matrixWorld);
+    return model.geometry.clone();
   }
 
   /** The point a part turns around. */

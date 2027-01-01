@@ -1,4 +1,5 @@
 import { ceilingOver, heightAt } from './terrain.js';
+import { finish } from './work.js';
 
 /** How high the player can step without jumping. */
 const STEP_UP = 0.35;
@@ -27,26 +28,14 @@ export class Collision {
   add(group, solids) {
     const added = [];
     this.#groups.set(group, added);
-    for (const { kind, geometry } of solids) {
-      const triangles = readTriangles(geometry);
-      // Structures such as bridges are used exactly as they are built, above and below.
-      if (kind === 'structure') {
-        this.#keep({ kind, triangles, bounds: boundsOf(triangles) }, added);
-        continue;
-      }
-      // Buildings have walls, so the body is kept out of every surface beside it.
-      if (kind === 'building') {
-        this.#keep({ kind, triangles, buckets: sortIntoBuckets(triangles), bounds: boundsOf(triangles) }, added);
-        continue;
-      }
-      const base = Math.min(...everyNth(triangles, 1));
-      const limit = base + (kind === 'tree' ? 1.2 : 2.4);
-      const points = [];
-      for (let i = 0; i < triangles.length; i += 3) {
-        if (triangles[i + 1] <= limit) points.push([triangles[i], triangles[i + 2]]);
-      }
-      const solid = { kind, triangles, outline: convexOutline(points), bounds: boundsOf(triangles) };
-      this.#keep(solid, added);
+    for (const solid of solids) this.#keep(solid.prepared ?? finish(readSolid(solid)), added);
+  }
+
+  /** Does the slow part of add() beforehand, in small steps, see work.js. */
+  *prepare(solids) {
+    for (const solid of solids) {
+      solid.prepared = yield* readSolid(solid);
+      yield;
     }
   }
 
@@ -182,15 +171,33 @@ export class Collision {
   }
 }
 
+/** What collision needs to know about a solid. */
+function* readSolid({ kind, geometry }) {
+  const triangles = readTriangles(geometry);
+  yield;
+  const bounds = boundsOf(triangles);
+  // Structures such as bridges are used exactly as they are built, above and below.
+  if (kind === 'structure') return { kind, triangles, bounds };
+  // Buildings have walls, so the body is kept out of every surface beside it.
+  if (kind === 'building') return { kind, triangles, buckets: yield* sortIntoBuckets(triangles), bounds };
+  const limit = bounds.minY + (kind === 'tree' ? 1.2 : 2.4);
+  const points = [];
+  for (let i = 0; i < triangles.length; i += 3) {
+    if (triangles[i + 1] <= limit) points.push([triangles[i], triangles[i + 2]]);
+  }
+  return { kind, triangles, outline: convexOutline(points), bounds };
+}
+
 /** Structures and buildings can be walked on and under exactly as they look. */
 const isExact = ({ kind }) => kind === 'structure' || kind === 'building';
 
 const bucketKey = (ix, iz) => ix * 4096 + iz;
 
 /** Lists the triangles over each square unit, so that a detailed building is as quick to check as a rock. */
-function sortIntoBuckets(triangles) {
+function* sortIntoBuckets(triangles) {
   const buckets = new Map();
   for (let i = 0; i < triangles.length; i += 9) {
+    if (i % 1350 === 1341) yield;
     const xs = [triangles[i], triangles[i + 3], triangles[i + 6]];
     const zs = [triangles[i + 2], triangles[i + 5], triangles[i + 8]];
     for (let ix = Math.floor(Math.min(...xs)); ix <= Math.floor(Math.max(...xs)); ix++) {
@@ -289,19 +296,14 @@ function readTriangles(geometry) {
   return triangles;
 }
 
-function everyNth(values, offset) {
-  const picked = [];
-  for (let i = offset; i < values.length; i += 3) picked.push(values[i]);
-  return picked;
-}
-
 function boundsOf(triangles) {
-  const [x, y, z] = [0, 1, 2].map((offset) => everyNth(triangles, offset));
-  return {
-    minX: Math.min(...x), maxX: Math.max(...x),
-    minY: Math.min(...y), maxY: Math.max(...y),
-    minZ: Math.min(...z), maxZ: Math.max(...z),
-  };
+  const [low, high] = [[Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]];
+  for (let i = 0; i < triangles.length; i++) {
+    const axis = i % 3;
+    if (triangles[i] < low[axis]) low[axis] = triangles[i];
+    if (triangles[i] > high[axis]) high[axis] = triangles[i];
+  }
+  return { minX: low[0], maxX: high[0], minY: low[1], maxY: high[1], minZ: low[2], maxZ: high[2] };
 }
 
 /** Smallest convex shape around the points, counter-clockwise. */

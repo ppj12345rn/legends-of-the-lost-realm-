@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { markGroups } from './batch.js';
-import { layoutFor } from './forest-layout.js';
+import { layoutSteps } from './forest-layout.js';
 import { heightAt } from './terrain.js';
+import { join } from './work.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -14,6 +14,8 @@ export class Props {
   material;
   #full;
   #light;
+  /** What grows in the chunks that exist now, so that it is worked out once per visit. */
+  #layouts = new Map();
 
   constructor(forest, lightForest) {
     this.#full = readModels(forest);
@@ -21,16 +23,20 @@ export class Props {
     this.material = new THREE.MeshLambertMaterial({ map: firstMap(forest.scene) });
   }
 
-  /** Returns everything that grows as one geometry, or null where nothing does, and the solid parts for collision. */
-  near(cx, cz) {
+  /**
+   * Returns everything that grows as one geometry, or null where nothing does, and the solid parts for collision.
+   * `light` is what far() made for the same chunk, if it is still there. Like far(), it works in small steps, see work.js.
+   */
+  *near(cx, cz, light = null) {
     const parts = { standing: [], grass: [], solids: [] };
-    for (const prop of layoutFor(cx, cz)) {
+    for (const prop of yield* this.#layout(cx, cz)) {
       const geometry = this.#place(this.#full, prop);
       parts[prop.kind === 'grass' ? 'grass' : 'standing'].push(geometry);
       if (prop.kind === 'tree' || prop.kind === 'rock') parts.solids.push({ kind: prop.kind, geometry });
+      yield;
     }
-    const light = layoutFor(cx, cz).filter(({ kind }) => kind !== 'grass').map((prop) => this.#place(this.#light, prop));
-    return { plants: withShadow(parts.standing, light, parts.grass), solids: parts.solids };
+    const shadow = light ? [light] : yield* this.#lightModels(cx, cz);
+    return { plants: yield* withShadow(parts.standing, shadow, parts.grass), solids: parts.solids };
   }
 
   /** A copy of one model, for other parts of the world. */
@@ -38,13 +44,36 @@ export class Props {
     return (light ? this.#light : this.#full).get(name).clone();
   }
 
-  far(cx, cz) {
-    return join(layoutFor(cx, cz).filter(({ kind }) => kind !== 'grass').map((prop) => this.#place(this.#light, prop)));
+  *far(cx, cz) {
+    const parts = yield* this.#lightModels(cx, cz);
+    return parts.length ? yield* join(parts) : null;
   }
 
-  #place(models, { model, kind, x, z, turn, scale }) {
+  /** Call when a chunk is gone. */
+  forget(cx, cz) {
+    this.#layouts.delete(`${cx},${cz}`);
+  }
+
+  *#layout(cx, cz) {
+    const key = `${cx},${cz}`;
+    if (!this.#layouts.has(key)) this.#layouts.set(key, yield* layoutSteps(cx, cz));
+    return this.#layouts.get(key);
+  }
+
+  *#lightModels(cx, cz) {
+    const parts = [];
+    for (const prop of yield* this.#layout(cx, cz)) {
+      if (prop.kind === 'grass') continue;
+      parts.push(this.#place(this.#light, prop));
+      yield;
+    }
+    return parts;
+  }
+
+  #place(models, prop) {
+    const { model, kind, x, z, turn, scale } = prop;
     // Both versions rest at the height measured from the full model.
-    const y = restingHeight(this.#full.get(model), kind, x, z, scale);
+    const y = prop.y ??= restingHeight(this.#full.get(model), kind, x, z, scale);
     const matrix = new THREE.Matrix4().compose(
       new THREE.Vector3(x, y, z),
       new THREE.Quaternion().setFromAxisAngle(UP, turn),
@@ -71,11 +100,11 @@ function readModels({ scene }) {
  * Shadows are soft, so the light models look the same there and need far fewer triangles.
  * `extras`, such as grass, cast no shadow. They are the second group of the geometry, see batch.js.
  */
-export function withShadow(parts, light, extras = []) {
+export function* withShadow(parts, light, extras = []) {
   if (!parts.length && !extras.length) return null;
   const count = (list) => list.reduce((sum, part) => sum + part.getIndex().count, 0);
   const visible = count(parts) + count(extras);
-  const geometry = mergeGeometries([...parts, ...extras, ...light]);
+  const geometry = yield* join([...parts, ...extras, ...light]);
   geometry.setDrawRange(0, visible);
   geometry.userData.shadow = [visible, count(light)];
   if (extras.length) markGroups(geometry, [parts, extras]);
@@ -90,8 +119,6 @@ export function castLightShadow(mesh) {
   mesh.onBeforeShadow = () => mesh.geometry.setDrawRange(...shadow);
   mesh.onAfterShadow = () => mesh.geometry.setDrawRange(start, count);
 }
-
-const join = (geometries) => (geometries.length ? mergeGeometries(geometries) : null);
 
 /** Sinks wide objects to the lowest ground under them, so no edge floats on a slope. */
 function restingHeight({ boundingBox: { min, max } }, kind, x, z, scale) {

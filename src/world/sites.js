@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { drawGroupsInView, markGroups } from './batch.js';
 import { allTorches, brightnessAt, insideNormal, lightAt } from './cave-light.js';
 import { HOLLOWS, depthInside } from './hollows.js';
@@ -7,6 +6,7 @@ import { castLightShadow, withShadow } from './props.js';
 import { TORCHES } from '../interaction/objects-plan.js';
 import { OPEN_TORCHES, SCREENS, SITES } from './sites-plan.js';
 import { heightAt } from './terrain.js';
+import { Work, finish, join } from './work.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 /** The models are fetched when the player comes this close, well before anything could be seen. */
@@ -15,8 +15,10 @@ const FETCH = 10;
 const NEAR = 10;
 const COLLISION = 30;
 const SLACK = 8;
+/** This close, a place is finished at once, whatever it costs, so nobody walks into nothing. */
+const ESSENTIAL = 6;
 const RETRY_AFTER = 5;
-/** Milliseconds of building per frame. */
+/** Milliseconds of building per frame when nobody else shares the time. */
 const BUDGET = 3;
 /** Fields of the dungeon texture, as column and row, for plants and rocks of the forest pack. */
 const PAINT = { pink: [2, 2], yellow: [4, 2], white: [0, 1], rock: [7, 0] };
@@ -27,7 +29,7 @@ export class Sites {
   group = new THREE.Group();
   /** 'none', 'loading' or 'ready'. */
   state = 'none';
-  stats = { built: 0, removed: 0, slowest: 0 };
+  stats = { built: 0, removed: 0, slowest: 0, late: 0 };
   #sites;
   #load;
   #forest;
@@ -40,6 +42,7 @@ export class Sites {
   #flames;
   #screens;
   #view = 70;
+  #work = new Work();
 
   /**
    * `load` fetches the kits, `forest` gives out forest models, `leaves` is their material,
@@ -72,26 +75,48 @@ export class Sites {
     this.#view = distance;
   }
 
-  /** True when everything that should exist at this spot does. */
-  isReady(position) {
-    return this.#sites.every((site) => edgeDistance(site, position) > COLLISION || site.solid);
+  /** True when everything solid within `reach` of this spot exists. */
+  isReady(position, reach = COLLISION) {
+    return this.#sites.every((site) => edgeDistance(site, position) > reach || site.solid);
   }
 
-  update(elapsed, position, camera) {
+  /** Every material that a cave or ruin can have. */
+  get materials() {
+    return [this.#material, this.#insideMaterial, this.#movingMaterial];
+  }
+
+  /** Call once per frame. Builds for as long as `work` has time. */
+  update(elapsed, position, camera, work = null) {
+    if (!work) {
+      work = this.#work;
+      work.begin(BUDGET);
+    }
     this.#bend(elapsed, position, camera);
     this.#flames.material.uniforms.time.value = (this.#flames.material.uniforms.time.value + elapsed) % 100;
     this.#wait -= elapsed;
-    let busy = false;
+    // The nearest place comes first.
+    this.#sites.sort((a, b) => edgeDistance(a, position) - edgeDistance(b, position));
     for (const site of this.#sites) {
       const distance = edgeDistance(site, position);
       if (!this.#kits) {
         if (distance < this.#view + FETCH) this.#fetch();
         continue;
       }
-      // One piece of work per frame keeps the picture smooth.
-      if (!busy) busy = this.#change(site, distance);
+      this.#secure(site, distance);
+      if (distance > this.#view + SLACK || work.hasTime) this.#change(site, distance, work);
       this.#show(site, distance);
     }
+  }
+
+  /** Makes sure that nothing is missing right beside a spot. The rest is left to update(). */
+  secure(position) {
+    if (this.#kits) for (const site of this.#sites) this.#secure(site, edgeDistance(site, position));
+  }
+
+  #secure(site, distance) {
+    if (distance >= ESSENTIAL || site.solid) return;
+    this.stats.late++;
+    while (!site.solid) this.#change(site, distance, null);
   }
 
   /** Builds everything needed at a spot at once, after a long move. */
@@ -99,7 +124,7 @@ export class Sites {
     if (!this.#kits) return;
     for (const site of this.#sites) {
       const distance = edgeDistance(site, position);
-      while (this.#change(site, distance));
+      while (this.#change(site, distance, null));
       this.#show(site, distance);
     }
   }
@@ -131,10 +156,9 @@ export class Sites {
     });
   }
 
-  /** Does a few milliseconds of the most urgent work for a place. Returns whether there was any. */
-  #change(site, distance) {
+  /** Goes on with the most urgent work for a place, or finishes it if there is no `work` to share time. Returns whether there was any. */
+  #change(site, distance, work) {
     const { meshes } = site;
-    const started = performance.now();
     if (distance > this.#view + SLACK) {
       if (!site.job && !meshes.far && !site.solid) return false;
       this.#remove(site);
@@ -146,13 +170,13 @@ export class Sites {
       else if (distance < NEAR && !meshes.full) site.job = this.#buildFull(site);
       else return false;
     }
-    while (performance.now() - started < BUDGET) {
-      if (!site.job.next().done) continue;
-      site.job = null;
-      this.stats.built++;
-      break;
-    }
-    this.stats.slowest = Math.max(this.stats.slowest, performance.now() - started);
+    if (work) {
+      const done = work.run(site.job);
+      this.stats.slowest = Math.max(this.stats.slowest, work.stats.slowest);
+      if (!done) return true;
+    } else finish(site.job);
+    site.job = null;
+    this.stats.built++;
     return true;
   }
 
@@ -168,7 +192,7 @@ export class Sites {
     this.stats.removed++;
   }
 
-  // The builders pause after every model, so that the work spreads over several frames.
+  // The builders pause often, so that the work spreads over several frames.
 
   *#buildFar({ above, below, hollow, meshes }) {
     const parts = [];
@@ -176,23 +200,26 @@ export class Sites {
     const [open, deep] = [[], []];
     for (const item of above) yield parts.push(this.#place(item, this.#kits.light));
     for (const item of below) {
-      const model = this.#light(this.#place(item, this.#kits.full, true), hollow, item[3].steps);
+      const model = this.#place(item, this.#kits.full, true);
       yield;
-      yield (isUnderRoof(model, hollow) ? deep : open).push(model);
+      yield* this.#light(model, hollow, item[3].steps);
+      yield;
+      (yield* isUnderRoof(model, hollow)) ? deep.push(model) : open.push(model);
     }
-    const far = this.#mesh(parts, this.#material);
-    yield;
-    meshes.below = this.#mesh([...open, ...deep], this.#insideMaterial);
+    const far = parts.length ? yield* join(parts) : null;
+    const inside = yield* join([...open, ...deep]);
+    meshes.below = this.#mesh(inside, this.#insideMaterial);
     markGroups(meshes.below.geometry, [open, deep], [null, hollow]);
     drawGroupsInView(meshes.below);
-    meshes.far = far;
+    meshes.far = this.#mesh(far, this.#material);
   }
 
   *#buildFull({ above, meshes }) {
-    const [parts, light] = [[], []];
+    const parts = [];
     for (const item of above) yield parts.push(this.#place(item, this.#kits.full));
-    for (const item of above) yield light.push(this.#place(item, this.#kits.light));
-    meshes.full = this.#mesh(parts, this.#material, light);
+    // The light models for the shadow are the ones that are seen from afar.
+    meshes.full = this.#mesh(parts.length ? yield* withShadow(parts, [meshes.far.geometry]) : null, this.#material);
+    if (parts.length) castLightShadow(meshes.full);
   }
 
   *#buildSolids(site) {
@@ -200,6 +227,7 @@ export class Sites {
     for (const list of [site.above, site.below]) {
       for (const item of list) if (item[3].solid) yield solids.push(this.#solid(item, list === site.below));
     }
+    yield* this.#collision.prepare(solids);
     this.#collision.add(`site ${site.name}`, solids);
     site.solid = true;
   }
@@ -210,10 +238,8 @@ export class Sites {
     if (meshes.far) meshes.far.visible = !near;
   }
 
-  #mesh(parts, material, light = null) {
-    const geometry = parts.length ? (light ? withShadow(parts, light) : mergeGeometries(parts)) : null;
+  #mesh(geometry, material) {
     const mesh = geometry ? new THREE.Mesh(geometry, material) : new THREE.Group();
-    if (geometry && light) castLightShadow(mesh);
     mesh.receiveShadow = material === this.#material;
     mesh.matrixAutoUpdate = false;
     this.group.add(mesh);
@@ -268,12 +294,13 @@ export class Sites {
     attribute.needsUpdate = true;
   }
 
-  /** Paints the light of the torches on a model. */
-  #light(geometry, hollow, steps) {
+  /** Paints the light of the torches on a model, in small steps. */
+  *#light(geometry, hollow, steps) {
     const position = geometry.getAttribute('position');
     const normals = geometry.getAttribute('normal');
     const colors = new Float32Array(position.count * 3);
     for (let i = 0; i < position.count; i++) {
+      if (i % 100 === 99) yield;
       normal.fromBufferAttribute(normals, i);
       lightAt(hollow, position.getX(i), position.getY(i), position.getZ(i), normal, color);
       // The back of every step is darker, or a staircase would look flat from above.
@@ -282,7 +309,6 @@ export class Sites {
       normals.setXYZ(i, insideNormal.x, insideNormal.y, insideNormal.z);
     }
     geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    return geometry;
   }
 
   /** Light models are exact enough to bump into, and quick to check. */
@@ -304,9 +330,10 @@ const color = new THREE.Color();
 const edgeDistance = ({ center: [x, z], radius }, position) => Math.max(Math.hypot(position.x - x, position.z - z) - radius, 0);
 
 /** True when a model is behind the mouth and nowhere reaches through the ground above. */
-function isUnderRoof(geometry, hollow) {
+function* isUnderRoof(geometry, hollow) {
   const position = geometry.getAttribute('position');
   for (let i = 0; i < position.count; i++) {
+    if (i % 300 === 299) yield;
     const [x, y, z] = [position.getX(i), position.getY(i), position.getZ(i)];
     if (depthInside(hollow, x, z) < 0 || y > heightAt(x, z) - 0.3) return false;
   }

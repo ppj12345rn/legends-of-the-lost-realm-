@@ -17,8 +17,10 @@ import { depthInside } from '../world/hollows.js';
 import { Props } from '../world/props.js';
 import { Sites } from '../world/sites.js';
 import { hollowOf } from '../world/terrain.js';
+import { prewarm } from '../world/prewarm.js';
 import { Village } from '../world/village.js';
 import { Water } from '../world/water.js';
+import { Work } from '../world/work.js';
 import { WorldStream } from '../world/world-stream.js';
 
 export const FOREST_MODELS = ['aeren', 'aeren-animations', 'forest', 'forest-light', 'riverside', 'village', 'village-light'];
@@ -26,6 +28,9 @@ export const FOREST_MODELS = ['aeren', 'aeren-animations', 'forest', 'forest-lig
 const SITE_MODELS = ['ruins', 'ruins-light'];
 /** Closer than this, Aeren would fill the screen. */
 const HIDE_PLAYER_DISTANCE = 1.1;
+/** Milliseconds per frame for building the world ahead, and when something is missing close by. */
+const BUILD_TIME = 1.5;
+const URGENT_BUILD_TIME = 3.5;
 
 /** Emerald Forest with Aeren in it. */
 export function createForestScene([aeren, animations, forest, lightForest, riverside, villageModels, lightVillage], { assets, onRescue, onMessage }) {
@@ -62,6 +67,8 @@ export function createForestScene([aeren, animations, forest, lightForest, river
   scene.add(model.root);
   const view = new ThirdPersonCamera(collision, body.position);
   const direction = { x: 0, z: 0 };
+  const work = new Work();
+  let sitesFirst = false;
   let rescues = 0;
   let viewDistance = 0;
   let indoors = 0;
@@ -102,6 +109,7 @@ export function createForestScene([aeren, animations, forest, lightForest, river
     collision,
     stream,
     sites,
+    work,
     interactions,
     signs,
     chests,
@@ -120,20 +128,28 @@ export function createForestScene([aeren, animations, forest, lightForest, river
       sites.setView(distance);
       stream.settle(body.position);
     },
+    /** Makes shaders and textures ready. Call after the graphics quality is set. */
+    prewarm(renderer) {
+      prewarm(renderer, scene, view.camera, [...stream.materials, ...sites.materials]);
+    },
     update(step, { right, forward }) {
       view.toWorld(right, forward, direction);
       body.update(step, direction.x, direction.z);
       model.update(step, body);
       if (body.rescues === rescues) return;
       rescues = body.rescues;
-      stream.settle(body.position);
-      sites.settle(body.position);
+      stream.secure(body.position);
+      sites.secure(body.position);
       view.snap(body.position);
       onRescue();
     },
     beforeRender(blend, elapsed) {
-      stream.update(body.position);
-      sites.update(elapsed, body.position, view.camera.position);
+      // Chunks and places share the time and take turns at going first.
+      work.begin(stream.isUrgent ? URGENT_BUILD_TIME : BUILD_TIME);
+      sitesFirst = !sitesFirst;
+      if (!sitesFirst) stream.update(body.position, work);
+      sites.update(elapsed, body.position, view.camera.position, work);
+      if (sitesFirst) stream.update(body.position, work);
       signs.update(body.position);
       chests.update(elapsed, body.position);
       gate.update(elapsed, body.position);

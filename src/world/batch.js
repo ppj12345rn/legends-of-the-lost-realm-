@@ -21,7 +21,7 @@ export function markGroups(geometry, groups, hollows = []) {
     const box = new THREE.Box3();
     let count = 0;
     for (const part of parts) {
-      part.computeBoundingBox();
+      if (!part.boundingBox) part.computeBoundingBox();
       box.union(part.boundingBox);
       count += part.getIndex().count;
     }

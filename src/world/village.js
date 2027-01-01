@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CHUNK_SIZE, heightAt } from './terrain.js';
 import { withShadow } from './props.js';
+import { join } from './work.js';
 import { BUILDINGS, DECORATIONS, STEPS } from './village-plan.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -34,24 +35,33 @@ export class Village {
     this.group.add(this.#sails);
   }
 
-  near(cx, cz) {
+  /** Like far(), this works in small steps, see work.js. */
+  *near(cx, cz) {
     const solids = [];
-    const parts = this.#itemsIn(cx, cz).map((item) => {
+    const [parts, light] = [[], []];
+    for (const item of this.#itemsIn(cx, cz)) {
       const geometry = this.#place(this.#full, item);
       // Nobody should hop into the well, so it is solid all the way up.
       if (item.model === 'building_well_blue') solids.push({ kind: 'tree', geometry });
-      else if (item.size) solids.push(...(STEPS[item.model] ? this.#withRamp(item) : [{ kind: 'building', geometry }]));
+      else if (item.size) solids.push(...(STEPS[item.model] ? yield* this.#withRamp(item) : [{ kind: 'building', geometry }]));
       // Simple shapes are solid as a whole.
       else if (item.solid) solids.push({ kind: 'rock', geometry });
-      return geometry;
-    });
-    const light = this.#itemsIn(cx, cz).map((item) => this.#place(this.#light, item));
-    return { geometry: withShadow(parts, light), solids };
+      parts.push(geometry);
+      yield;
+      light.push(this.#place(this.#light, item));
+      yield;
+    }
+    return { geometry: yield* withShadow(parts, light), solids };
   }
 
-  far(cx, cz) {
-    const parts = this.#itemsIn(cx, cz).filter(isSeenFromAfar).map((item) => this.#place(this.#light, item));
-    return parts.length ? mergeGeometries(parts) : null;
+  *far(cx, cz) {
+    const parts = [];
+    for (const item of this.#itemsIn(cx, cz)) {
+      if (!isSeenFromAfar(item)) continue;
+      parts.push(this.#place(this.#light, item));
+      yield;
+    }
+    return parts.length ? yield* join(parts) : null;
   }
 
   update(elapsed, { x, z }, view) {
@@ -74,7 +84,7 @@ export class Village {
   }
 
   /** For collision, a smooth slope takes the place of the steps, which are higher than Aeren's stride. */
-  #withRamp(item) {
+  *#withRamp(item) {
     const [left, right, front, back, height] = STEPS[item.model].map((value) => value / item.scale);
     const walls = this.#full.geometry(item.model);
     const position = walls.getAttribute('position');
@@ -82,7 +92,9 @@ export class Village {
     const kept = [];
     const middle = new THREE.Vector3();
     const corner = new THREE.Vector3();
+    yield;
     for (let i = 0; i < index.length; i += 3) {
+      if (i % 900 === 897) yield;
       middle.set(0, 0, 0);
       for (let k = 0; k < 3; k++) middle.addScaledVector(corner.fromBufferAttribute(position, index[i + k]), 1 / 3);
       const isStep = middle.x > left - 0.03 && middle.x < right + 0.03 && middle.z > back - 0.0125 && middle.y < height;

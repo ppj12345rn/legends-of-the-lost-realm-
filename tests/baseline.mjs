@@ -2,7 +2,7 @@
 //   node tests/baseline.mjs record <folder>   writes values.json and pictures of this build
 //   node tests/baseline.mjs check <folder> [part]   compares this build with a recorded one
 //   node tests/baseline.mjs measure <file.json> [map|routes]   draw calls, triangles, frame times and memory in Chrome; `map` leaves out the frame times, `routes` everything else
-// Parts of `check`: objects, state, time, collision, recovery, hidden, pictures. Run "npm run build" first.
+// Parts of `check`: objects, state, time, collision, recovery, streaming, hidden, pictures. Run "npm run build" first.
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
@@ -541,6 +541,81 @@ if (wanted('recovery')) {
   }, true);
 }
 
+if (wanted('streaming')) {
+  await check('on a phone a quarter as fast, everything is there before Aeren comes, in every chunk', async () => {
+    const page = await open({ scale: 1 });
+    const session = await page.context().newCDPSession(page);
+    await page.evaluate(() => __game.fetchSites());
+    await session.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+    const result = await page.evaluate(async (speed) => {
+      const g = __game;
+      const report = { frames: 0, chunks: new Set(), late: 0, missing: 0, placesMissing: 0, nearestGap: 999, heaps: [], sizes: [] };
+      const heap = async () => {
+        for (let i = 0; i < 2; i++) {
+          gc();
+          await new Promise((done) => setTimeout(done, 60));
+        }
+        return +(performance.memory.usedJSHeapSize / 1048576).toFixed(1);
+      };
+      for (let lap = 0; lap < 2; lap++) {
+        g.goTo(-148, -148);
+        g.stream.stats.late = g.sites.stats.late = 0;
+        g.work.stats.slowest = g.work.stats.over8 = g.work.stats.steps = g.work.stats.total = 0;
+        // Up and down through the middle of every chunk, then across at 30 pictures a second, where each has to do twice as much.
+        const stride = speed / (lap ? 30 : 60);
+        for (let row = 0; row < 16; row++) {
+          const middle = (number) => Math.min(Math.max((number - 8) * 20 + 10, -149), 149);
+          const line = middle(row);
+          for (let way = -149; way < 149; way += stride) {
+            const [x, z] = [row % 2 ? -way : way, line];
+            const spot = lap ? [z, x] : [x, z];
+            g.body.place(...spot);
+            g.body.previous.copy(g.body.position);
+            g.beforeRender(1, stride / speed);
+            report.frames++;
+            report.chunks.add(spot.map((value) => Math.floor(value / 20)).join());
+            if (!g.stream.isReady(g.body.position, 12)) report.missing++;
+            if (!g.sites.isReady(g.body.position, 5)) report.placesMissing++;
+            if (report.frames % 20 === 0) {
+              for (let angle = 0; angle < 6.28; angle += 0.2) {
+                for (let away = 20; away < 66; away += 5) {
+                  const [px, pz] = [spot[0] + Math.sin(angle) * away, spot[1] + Math.cos(angle) * away];
+                  if (Math.max(Math.abs(px), Math.abs(pz)) < 150 && !g.stream.hasGround(px, pz)) report.nearestGap = Math.min(report.nearestGap, away);
+                }
+              }
+              g.renderer.render(g.scene, g.view.camera);
+              await new Promise((done) => setTimeout(done));
+            }
+          }
+          // The next line begins here, so the step to it is a short walk, not a jump.
+          for (let at = line; row < 15 && at < middle(row + 1); at += stride) {
+            const edge = row % 2 ? -149 : 149;
+            g.body.place(...(lap ? [at, edge] : [edge, at]));
+            g.body.previous.copy(g.body.position);
+            g.beforeRender(1, 1 / 60);
+          }
+        }
+        report.late += g.stream.stats.late + g.sites.stats.late;
+        g.goTo(0, 0);
+        g.renderer.render(g.scene, g.view.camera);
+        report.heaps.push(await heap());
+        report.sizes.push([g.stream.size, g.collision.size, g.renderer.info.memory.geometries].join('/'));
+      }
+      const { slowest, over8, steps, total } = g.work.stats;
+      return { ...report, chunks: report.chunks.size, slowest: +slowest.toFixed(1), over8, steps, average: +(total / steps).toFixed(2) };
+    }, 7);
+    await page.close();
+    const text = `${result.chunks} chunks along and across, ${result.frames} frames; ground or collision missing within 12 units in ${result.missing}, places in ${result.placesMissing}, finished in haste ${result.late} times; nearest ground not yet there ${result.nearestGap === 999 ? 'beyond 65' : result.nearestGap} units away; ${result.steps} steps in the last lap, longest ${result.slowest} ms, average ${result.average} ms, ${result.over8} over 8 ms; memory ${result.heaps.join(' then ')} MB, chunks/collision/geometries ${result.sizes.join(' then ')}`;
+    assert.equal(result.chunks, 256, text);
+    assert.equal(result.missing + result.placesMissing + result.late, 0, text);
+    assert.equal(...result.sizes.map((size) => size.split('/').slice(0, 2).join()), text);
+    // Now and then the browser itself pauses in the middle of a step. No step is heavy by itself.
+    assert.ok(result.over8 < result.steps / 2000, text);
+    assert.ok(result.heaps[1] < result.heaps[0] + 1.5, text);
+    return text;
+  });
+}
+
 if (wanted('hidden')) {
   /** Ways through every mouth, with the camera behind Aeren: [x, z, inside]. Each is walked in both directions. */
   const WAYS = {
@@ -793,17 +868,19 @@ async function runRoute([from, to], rate) {
       next = Math.max(next + 1000 / 60, performance.now());
       await new Promise((done) => setTimeout(done, Math.max(next - performance.now(), 0)));
     }
-    return { logic, draw, long };
+    return { logic, draw, long, steps: g.work?.stats, late: g.work && g.stream.stats.late + g.sites.stats.late };
   }, [from, to]);
   await page.close();
   const sum = (list) => list.reduce((total, value) => total + value, 0);
   const both = result.logic.map((value, i) => value + result.draw[i]);
   const round = (value) => +value.toFixed(2);
   return {
-    frames: both.length,
+    frames: both.length, frameMaxAt: both.indexOf(Math.max(...both)), frameMaxLater: round(Math.max(...both.slice(10))),
     worldMax: round(Math.max(...result.logic)), worldOver8: result.logic.filter((value) => value > 8).length, worldAverage: round(sum(result.logic) / both.length),
     frameMax: round(Math.max(...both)), frameOver8: both.filter((value) => value > 8).length, frameAverage: round(sum(both) / both.length),
     longTasks: result.long,
+    // The small steps of building, and how often one had to be done at once because Aeren was already there.
+    steps: result.steps && { count: result.steps.steps, slowest: round(result.steps.slowest), over8: result.steps.over8, average: round(result.steps.total / result.steps.steps), late: result.late },
   };
 }
 
@@ -814,7 +891,7 @@ if (mode === 'measure') {
       const runs = [];
       for (let i = 0; i < 3; i++) runs.push(await runRoute(route, rate));
       values.routes[`${name} x${rate}`] = runs;
-      console.log(`${name} x${rate}`, runs.map(({ worldMax, worldOver8, worldAverage, frameMax, frameOver8, frameAverage, longTasks }) => `world ${worldMax}/${worldOver8}/${worldAverage} frame ${frameMax}/${frameOver8}/${frameAverage} long [${longTasks}]`).join(' | '));
+      console.log(`${name} x${rate}`, runs.map(({ worldMax, worldOver8, worldAverage, frameMax, frameOver8, frameAverage, longTasks, steps }) => `world ${worldMax}/${worldOver8}/${worldAverage} frame ${frameMax}/${frameOver8}/${frameAverage} long [${longTasks}]${steps ? ` steps ${JSON.stringify(steps).replaceAll('"', '')}` : ''}`).join(' | '));
     }
   }
   if (part === 'routes') {
