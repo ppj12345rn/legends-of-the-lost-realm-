@@ -6,12 +6,12 @@ export const VILLAGE = { x: -75, z: 70 };
 export const SQUARE = 8.5;
 
 const BUILDING_SCALE = 8;
-const WELL_SCALE = 8;
+const WELL_SCALE = 5;
 const PROP_SCALE = 6;
 const FENCE_SCALE = 3;
 const FENCE_LENGTH = 1.157 * FENCE_SCALE;
 
-/** Width, depth and how far the front step is from the middle, at scale 8. */
+/** Width, depth and how far the front step is from the middle, at the scale each one has in the village. */
 const SIZES = {
   building_home_A_blue: [6.3, 6.9, 3],
   building_home_B_blue: [7, 8.8, 4.3],
@@ -19,7 +19,7 @@ const SIZES = {
   building_market_yellow: [14.4, 10.5, 5],
   building_blacksmith_blue: [10.3, 10, 5],
   building_windmill_blue: [9, 6.5, 3.4],
-  building_well_blue: [5.3, 6.1, 3],
+  building_well_blue: [3.3, 3.8, 1.9],
 };
 
 /** Slopes over the steps to a raised front door: left and right side, front and back, and height, at scale 8. */
@@ -105,7 +105,7 @@ const SCATTERED = [
   ['wheelbarrow', -27.5, 2.2, 0.9], ['sack', -29.3, 1.6, 0.4], ['pallet', -28.6, -9.2, 0.3],
   ['resource_lumber', -23.3, -9.2, 1.2, 3.5], ['crate_A_big', -11.3, -18.7, 0.5], ['barrel', -12.8, -19.6, 0],
   ['resource_lumber', 22.8, -6.8, 0.2, 3.5], ['resource_lumber', 36, 13.5, 1.5, 3.5], ['barrel', 18.7, 15.6, 0],
-  ['barrel', -20.5, 9.5, 0], ['crate_B_small', -20.8, 8, 0.6], ['bucket_water', 3.9, 1.9, 0.5, 4.5], ['bucket_water', -11.2, 10.6, 1, 4.5],
+  ['barrel', -20.5, 9.5, 0], ['crate_B_small', -20.8, 8, 0.6], ['bucket_water', 2.6, 1.2, 0.5, 4.5], ['bucket_water', -11.2, 10.6, 1, 4.5],
   ['barrel', 15.6, -27.6, 0], ['crate_B_small', 6.2, -21.4, 0.4],
 ];
 

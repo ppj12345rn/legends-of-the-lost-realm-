@@ -828,6 +828,31 @@ await check('no building can be entered, from any side, running or jumping', asy
   return `${result.tries} tries`;
 });
 
+await check('the well is solid from every side, and no larger than it looks', async () => {
+  const result = await page.evaluate(() => {
+    const { body, stream, village } = __game;
+    const { x, z } = village.BUILDINGS.find(({ model }) => model === 'building_well_blue');
+    let [nearest, furthest] = [99, 0];
+    for (let i = 0; i < 48; i++) {
+      const angle = (i / 48) * Math.PI * 2;
+      const [dx, dz] = [Math.cos(angle), Math.sin(angle)];
+      body.place(x + dx * 6, z + dz * 6);
+      stream.settle(body.position);
+      let closest = 99;
+      __game.run(2.5, -dx, -dz, (step) => {
+        if (i % 2 && step % 50 === 0) body.requestJump();
+        closest = Math.min(closest, Math.hypot(body.position.x - x, body.position.z - z));
+      });
+      nearest = Math.min(nearest, closest);
+      furthest = Math.max(furthest, closest);
+    }
+    return { nearest, furthest };
+  });
+  const text = `stopped ${result.nearest.toFixed(2)} to ${result.furthest.toFixed(2)} units from its middle, running and jumping from 48 sides`;
+  assert.ok(result.nearest > 1.4 && result.furthest < 3.2, text);
+  return text;
+});
+
 await check('ten minutes of random running in the village never ends inside a wall', async () => {
   const result = await page.evaluate(() => {
     const { body, collision, stream, village, random } = __game;

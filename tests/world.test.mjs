@@ -46,7 +46,7 @@ test('Willowbrook has the approved buildings, apart from each other and off the 
   const count = (name) => BUILDINGS.filter(({ model }) => model.includes(name)).length;
   assert.deepEqual(['home_A_blue', 'home_B_blue', 'tavern_yellow', 'market_yellow', 'blacksmith', 'windmill', 'well'].map(count), [3, 2, 1, 1, 1, 1, 1]);
   for (const building of BUILDINGS) {
-    assert.equal(building.scale, 8);
+    assert.equal(building.scale, building.model.includes('well') ? 5 : 8);
     for (const other of BUILDINGS) {
       if (other === building) continue;
       const apart = Math.hypot(building.x - other.x, building.z - other.z);
