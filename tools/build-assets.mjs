@@ -1,0 +1,156 @@
+// Builds the optimized models in public/assets from the originals in assets-source.
+// The originals are only read, never changed.
+import { createHash } from 'node:crypto';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Document, NodeIO } from '@gltf-transform/core';
+import { copyToDocument, dedup, joinPrimitives, mergeDocuments, prune, resample, unpartition } from '@gltf-transform/functions';
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
+const SOURCE = path.join(ROOT, 'assets-source');
+const OUTPUT = path.join(ROOT, 'public/assets');
+const io = new NodeIO();
+const read = (file) => io.read(path.join(SOURCE, file));
+
+const FOREST = [
+  'Tree_1_A', 'Tree_1_B', 'Tree_1_C', 'Tree_2_A', 'Tree_2_B', 'Tree_2_C', 'Tree_2_D',
+  'Tree_3_A', 'Tree_3_B', 'Tree_4_A', 'Tree_4_B', 'Tree_4_C',
+  'Bush_1_B', 'Bush_1_D', 'Bush_1_E', 'Bush_2_C', 'Bush_3_A', 'Bush_4_C',
+  'Grass_1_A_Singlesided', 'Grass_1_B_Singlesided', 'Grass_1_C_Singlesided', 'Grass_1_D_Singlesided',
+  'Grass_2_B_Singlesided', 'Grass_2_C_Singlesided',
+  'Rock_1_A', 'Rock_1_D', 'Rock_1_G', 'Rock_1_J', 'Rock_1_K', 'Rock_1_L', 'Rock_1_M', 'Rock_1_N', 'Rock_1_P',
+  'Rock_2_B', 'Rock_2_D', 'Rock_3_G', 'Rock_3_K', 'Rock_3_M', 'Rock_3_N', 'Rock_3_Q', 'Rock_3_R',
+].map((name) => `${name}_Color1`);
+
+const PLAYER_CLIPS = {
+  'Rig_Medium_General.glb': ['Idle_A'],
+  'Rig_Medium_MovementBasic.glb': ['Walking_A', 'Running_A', 'Jump_Start', 'Jump_Idle', 'Jump_Land'],
+};
+
+/** Knight head on the Ranger outfit, without cape or quiver, as one mesh. */
+async function buildAeren() {
+  const document = await read('adventurers/characters/Ranger.glb');
+  const knight = await read('adventurers/characters/Knight.glb');
+  const nodes = new Map(document.getRoot().listNodes().map((node) => [node.getName(), node]));
+  const body = nodes.get('Ranger_Body');
+  const head = knight.getRoot().listNodes().find((node) => node.getName() === 'Knight_Head');
+  const boneMap = matchBones(head.getSkin(), body.getSkin());
+
+  const outfit = ['Body', 'ArmLeft', 'ArmRight', 'LegLeft', 'LegRight'].flatMap((part) =>
+    nodes.get(`Ranger_${part}`).getMesh().listPrimitives(),
+  );
+  const headPrimitives = head.getMesh().listPrimitives();
+  const copies = copyToDocument(document, knight, headPrimitives);
+  const headCopy = joinPrimitives(headPrimitives.map((primitive) => copies.get(primitive)));
+  renumberBones(headCopy, boneMap);
+  const mesh = document.createMesh('Aeren')
+    .addPrimitive(joinPrimitives(outfit))
+    .addPrimitive(headCopy);
+  body.setMesh(mesh).setName('Aeren');
+  for (const [name, node] of nodes) {
+    if (node !== body && node.getMesh()) node.dispose();
+    else if (name === 'Rig_Medium') node.setName('Aeren_Rig');
+  }
+  return finish(document);
+}
+
+/**
+ * The models list the same bones in different orders. Returns the bone number in
+ * `to` for each bone number in `from`, after checking that the bind poses match.
+ */
+function matchBones(from, to) {
+  const names = (skin) => skin.listJoints().map((joint) => joint.getName());
+  const target = names(to);
+  const fromPose = from.getInverseBindMatrices();
+  const toPose = to.getInverseBindMatrices();
+  return names(from).map((name, index) => {
+    const match = target.indexOf(name);
+    if (match < 0) throw new Error(`The outfit has no bone named ${name}`);
+    const expected = toPose.getElement(match, []);
+    const difference = Math.max(...fromPose.getElement(index, []).map((value, i) => Math.abs(value - expected[i])));
+    if (difference > 1e-3) throw new Error(`The bind pose of ${name} differs by ${difference}`);
+    return match;
+  });
+}
+
+function renumberBones(primitive, map) {
+  const joints = primitive.getAttribute('JOINTS_0');
+  for (let i = 0, element = []; i < joints.getCount(); i++) {
+    joints.setElement(i, joints.getElement(i, element).map((bone) => map[bone]));
+  }
+}
+
+/** Only the clips Phase 1 plays, without the mannequin mesh stored beside them. */
+async function buildAnimations() {
+  const document = new Document();
+  for (const [file, clips] of Object.entries(PLAYER_CLIPS)) {
+    const source = await read(`animations/Rig_Medium/${file}`);
+    for (const animation of source.getRoot().listAnimations()) {
+      if (clips.includes(animation.getName())) continue;
+      // Samplers left behind would keep the unused keyframes in the file.
+      for (const part of [...animation.listChannels(), ...animation.listSamplers()]) part.dispose();
+      animation.dispose();
+    }
+    for (const mesh of source.getRoot().listMeshes()) mesh.dispose();
+    for (const skin of source.getRoot().listSkins()) skin.dispose();
+    mergeDocuments(document, source);
+  }
+  shareSkeleton(document);
+  return finish(document, resample());
+}
+
+/** Both source files carry the same bones. Point every clip at the first set. */
+function shareSkeleton(document) {
+  const root = document.getRoot();
+  const first = new Map();
+  const [scene, ...extraScenes] = root.listScenes();
+  scene.traverse((node) => first.set(node.getName(), node));
+  for (const channel of root.listAnimations().flatMap((animation) => animation.listChannels())) {
+    const name = channel.getTargetNode().getName();
+    if (!first.has(name)) throw new Error(`Bone ${name} is missing`);
+    channel.setTargetNode(first.get(name));
+  }
+  const keep = new Set(first.values());
+  for (const node of root.listNodes()) if (!keep.has(node)) node.dispose();
+  for (const extra of extraScenes) extra.dispose();
+}
+
+/** All Phase 1 nature models in one file that shares a single texture. */
+async function buildForest() {
+  const document = new Document();
+  const scene = document.createScene('Forest');
+  for (const name of FOREST) {
+    const source = await read(`forest/models/${name}.gltf`);
+    const map = mergeDocuments(document, source);
+    for (const sourceScene of source.getRoot().listScenes()) {
+      const copy = map.get(sourceScene);
+      for (const node of copy.listChildren()) scene.addChild(node);
+      copy.dispose();
+    }
+  }
+  document.getRoot().setDefaultScene(scene);
+  return finish(document);
+}
+
+async function finish(document, ...transforms) {
+  await document.transform(...transforms, dedup(), prune({ keepLeaves: true }), unpartition());
+  return io.writeBinary(document);
+}
+
+const builds = {
+  aeren: ['characters/aeren.glb', buildAeren],
+  'aeren-animations': ['animations/aeren.glb', buildAnimations],
+  forest: ['environments/forest/forest.glb', buildForest],
+};
+
+await rm(OUTPUT, { recursive: true, force: true });
+const models = {};
+for (const [name, [file, build]] of Object.entries(builds)) {
+  const data = await build();
+  await mkdir(path.dirname(path.join(OUTPUT, file)), { recursive: true });
+  await writeFile(path.join(OUTPUT, file), data);
+  models[name] = { file, bytes: data.byteLength, hash: createHash('sha256').update(data).digest('hex').slice(0, 10) };
+  console.log(`${file}  ${(data.byteLength / 1024).toFixed(0)} KB`);
+}
+await writeFile(path.join(OUTPUT, 'manifest.json'), `${JSON.stringify({ models }, null, 2)}\n`);

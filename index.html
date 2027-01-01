@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Lost Realm" />
+    <meta name="theme-color" content="#16302b" />
+    <link rel="icon" href="data:," />
+    <title>Legends of the Lost Realm</title>
+    <link rel="stylesheet" href="/src/ui/style.css" />
+  </head>
+  <body>
+    <canvas id="game" aria-label="Game view"></canvas>
+    <div id="status" hidden></div>
+    <div id="loading" role="status">
+      <h1>Legends of the Lost Realm</h1>
+      <div class="bar"><div id="loading-fill"></div></div>
+      <p id="loading-text">Loading…</p>
+    </div>
+    <div id="error" role="alert" hidden>
+      <h1>The game could not start</h1>
+      <p id="error-text"></p>
+      <button id="error-reload" type="button">Reload</button>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

@@ -1,0 +1,19 @@
+{
+  "models": {
+    "aeren": {
+      "file": "characters/aeren.glb",
+      "bytes": 440988,
+      "hash": "cc2112341a"
+    },
+    "aeren-animations": {
+      "file": "animations/aeren.glb",
+      "bytes": 133640,
+      "hash": "33b0479ab0"
+    },
+    "forest": {
+      "file": "environments/forest/forest.glb",
+      "bytes": 655036,
+      "hash": "10446928b6"
+    }
+  }
+}
