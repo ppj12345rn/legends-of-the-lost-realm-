@@ -968,9 +968,9 @@ await check('distant buildings use light models', async () => {
     const count = () => {
       let [full, light] = [0, 0];
       for (const mesh of stream.group.children) {
-        if (mesh.material !== __game.villageMaterial || !mesh.visible) continue;
-        if (mesh.castShadow) full += mesh.geometry.index.count / 3;
-        else light += mesh.geometry.index.count / 3;
+        // Far buildings are joined with the ground they stand on.
+        if (mesh.material === __game.villageMaterial) full += mesh.geometry.index.count / 3;
+        else if (mesh.geometry.userData.shown === 3) light += mesh.geometry.userData.groups[2].count / 3;
       }
       return { full, light };
     };

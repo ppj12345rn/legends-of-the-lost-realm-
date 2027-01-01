@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { drawGroupsInView, showGroups } from './batch.js';
+import { createLandMaterial, joinLand } from './land.js';
 import { castLightShadow } from './props.js';
 import { CHUNK_SIZE, createGround } from './terrain.js';
 import { WORLD_HALF } from './world-map.js';
@@ -23,6 +25,8 @@ export class WorldStream {
   #village;
   #collision;
   #ground = new THREE.MeshLambertMaterial({ vertexColors: true });
+  /** Ground, plants and buildings of a far chunk in one. */
+  #land;
   #view = 70;
   #grass = true;
   #checked = { x: Infinity, z: Infinity };
@@ -31,6 +35,7 @@ export class WorldStream {
     this.group.name = 'World';
     this.#props = props;
     this.#village = village;
+    this.#land = createLandMaterial(props.material.map, village.material.map);
     this.#collision = collision;
   }
 
@@ -51,7 +56,7 @@ export class WorldStream {
     this.#view = distance;
     this.#grass = grass;
     this.#checked.x = Infinity;
-    for (const { grass: mesh } of this.#chunks.values()) if (mesh) mesh.visible = grass;
+    for (const { plants } of this.#chunks.values()) if (plants) showGroups(plants.geometry, grass ? 2 : 1);
   }
 
   /** Call once per frame. Builds at most one piece, unless the player is right beside it. */
@@ -99,21 +104,23 @@ export class WorldStream {
     if (!chunk) {
       chunk = { key, cx, cz, near: false };
       this.#chunks.set(key, chunk);
-      chunk.ground = this.#add(createGround(cx, cz), this.#ground);
       // Chunks that start near skip the light version until the player walks away.
-      if (!near) this.#addFar(chunk);
+      if (near) chunk.land = this.#add(createGround(cx, cz), this.#ground);
+      else this.#addFar(chunk);
     }
     if (near) {
-      const { standing, grass, solids } = this.#props.near(cx, cz);
+      const { plants, solids } = this.#props.near(cx, cz);
       chunk.near = true;
-      chunk.standing = this.#add(standing, this.#props.material);
-      if (chunk.standing) castLightShadow(chunk.standing);
-      chunk.grass = this.#add(grass, this.#props.material);
-      if (chunk.grass) chunk.grass.visible = this.#grass;
+      chunk.plants = this.#add(plants, this.#props.material);
+      if (chunk.plants) {
+        castLightShadow(chunk.plants);
+        if (plants.userData.groups) drawGroupsInView(chunk.plants);
+        showGroups(plants, this.#grass ? 2 : 1);
+      }
       const town = this.#village.near(cx, cz);
       chunk.town = this.#add(town.geometry, this.#village.material);
       if (chunk.town) castLightShadow(chunk.town);
-      for (const part of [chunk.far, chunk.farTown]) if (part) part.visible = false;
+      this.#showFar(chunk, false);
       this.#collision.add(key, [...solids, ...town.solids]);
     }
     this.stats.built++;
@@ -130,20 +137,32 @@ export class WorldStream {
   }
 
   #removeNear(chunk) {
-    this.#discard(chunk, 'standing', 'grass', 'town');
+    this.#discard(chunk, 'plants', 'town');
     this.#collision.remove(chunk.key);
     chunk.near = false;
-    if (!chunk.far && !chunk.farTown) this.#addFar(chunk);
-    for (const part of [chunk.far, chunk.farTown]) if (part) part.visible = true;
+    if (!chunk.land.geometry.userData.groups) this.#addFar(chunk);
+    this.#showFar(chunk, true);
   }
 
   #addFar(chunk) {
-    chunk.far = this.#add(this.#props.far(chunk.cx, chunk.cz), this.#props.material);
-    chunk.farTown = this.#add(this.#village.far(chunk.cx, chunk.cz), this.#village.material);
+    const { cx, cz } = chunk;
+    const ground = chunk.land?.geometry ?? createGround(cx, cz);
+    const joined = joinLand(ground, this.#props.far(cx, cz), this.#village.far(cx, cz));
+    this.#discard(chunk, 'land');
+    chunk.land = this.#add(joined, this.#land);
+    drawGroupsInView(chunk.land);
+  }
+
+  /** Shows a chunk with its light models, or only its ground while the full ones stand there. */
+  #showFar({ land }, shown) {
+    const { groups } = land.geometry.userData;
+    if (!groups) return;
+    land.material = shown ? this.#land : this.#ground;
+    showGroups(land.geometry, shown ? groups.length : 1);
   }
 
   #remove(chunk) {
-    this.#discard(chunk, 'ground', 'far', 'farTown', 'standing', 'grass', 'town');
+    this.#discard(chunk, 'land', 'plants', 'town');
     if (chunk.near) this.#collision.remove(chunk.key);
     this.#chunks.delete(chunk.key);
     this.stats.removed++;

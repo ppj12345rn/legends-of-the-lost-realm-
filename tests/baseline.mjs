@@ -1,7 +1,7 @@
 // Compares the production build with the recorded behavior of release 2.5, which must not change during the optimization.
 //   node tests/baseline.mjs record <folder>   writes values.json and pictures of this build
 //   node tests/baseline.mjs check <folder> [part]   compares this build with a recorded one
-//   node tests/baseline.mjs measure <file.json> [map]   draw calls, triangles, frame times and memory in Chrome; `map` leaves the frame times out
+//   node tests/baseline.mjs measure <file.json> [map|routes]   draw calls, triangles, frame times and memory in Chrome; `map` leaves out the frame times, `routes` everything else
 // Parts of `check`: objects, state, time, collision, recovery, pictures. Run "npm run build" first.
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -648,6 +648,10 @@ if (mode === 'measure') {
       values.routes[`${name} x${rate}`] = runs;
       console.log(`${name} x${rate}`, runs.map(({ worldMax, worldOver8, worldAverage, frameMax, frameOver8, frameAverage, longTasks }) => `world ${worldMax}/${worldOver8}/${worldAverage} frame ${frameMax}/${frameOver8}/${frameAverage} long [${longTasks}]`).join(' | '));
     }
+  }
+  if (part === 'routes') {
+    await writeFile(target, JSON.stringify(values, null, 1));
+    process.exit(0);
   }
   const page = await open({ scale: 1 });
   for (const [level, settings] of Object.entries({ medium: { shadowSize: 1024, grass: true, view: 70 }, low: { shadowSize: 0, grass: false, view: 50 }, high: { shadowSize: 2048, grass: true, view: 88 } })) {

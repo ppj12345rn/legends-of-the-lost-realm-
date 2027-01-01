@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { markGroups } from './batch.js';
 import { layoutFor } from './forest-layout.js';
 import { heightAt } from './terrain.js';
 
@@ -20,7 +21,7 @@ export class Props {
     this.material = new THREE.MeshLambertMaterial({ map: firstMap(forest.scene) });
   }
 
-  /** Returns joined geometries, or null where nothing grows, and the solid ones for collision. */
+  /** Returns everything that grows as one geometry, or null where nothing does, and the solid parts for collision. */
   near(cx, cz) {
     const parts = { standing: [], grass: [], solids: [] };
     for (const prop of layoutFor(cx, cz)) {
@@ -29,7 +30,7 @@ export class Props {
       if (prop.kind === 'tree' || prop.kind === 'rock') parts.solids.push({ kind: prop.kind, geometry });
     }
     const light = layoutFor(cx, cz).filter(({ kind }) => kind !== 'grass').map((prop) => this.#place(this.#light, prop));
-    return { standing: withShadow(parts.standing, light), grass: join(parts.grass), solids: parts.solids };
+    return { plants: withShadow(parts.standing, light, parts.grass), solids: parts.solids };
   }
 
   /** A copy of one model, for other parts of the world. */
@@ -68,13 +69,16 @@ function readModels({ scene }) {
 /**
  * Joins the full models for the picture and the light ones for the shadow into one geometry.
  * Shadows are soft, so the light models look the same there and need far fewer triangles.
+ * `extras`, such as grass, cast no shadow. They are the second group of the geometry, see batch.js.
  */
-export function withShadow(parts, light) {
-  if (!parts.length) return null;
-  const count = parts.reduce((sum, part) => sum + part.getIndex().count, 0);
-  const geometry = mergeGeometries([...parts, ...light]);
-  geometry.setDrawRange(0, count);
-  geometry.userData.shadow = [count, geometry.getIndex().count - count];
+export function withShadow(parts, light, extras = []) {
+  if (!parts.length && !extras.length) return null;
+  const count = (list) => list.reduce((sum, part) => sum + part.getIndex().count, 0);
+  const visible = count(parts) + count(extras);
+  const geometry = mergeGeometries([...parts, ...extras, ...light]);
+  geometry.setDrawRange(0, visible);
+  geometry.userData.shadow = [visible, count(light)];
+  if (extras.length) markGroups(geometry, [parts, extras]);
   return geometry;
 }
 
