@@ -6,6 +6,7 @@ import { QUALITY } from './core/quality.js';
 import { createRenderer } from './core/renderer.js';
 import { openNewestRelease } from './core/updates.js';
 import { FOREST_MODELS, createForestScene } from './scenes/forest-scene.js';
+import { createMessagePanel } from './ui/message-panel.js';
 import { fadeIn, hideLoading, setLoadingProgress, showError, showNotice } from './ui/screens.js';
 import * as hollows from './world/hollows.js';
 import { layoutFor } from './world/forest-layout.js';
@@ -22,9 +23,10 @@ async function start() {
   const canvas = document.getElementById('game');
   const { renderer, onResize, setMaxPixelRatio } = createRenderer(canvas);
   const assets = new Assets();
-  const world = createForestScene(await assets.load(FOREST_MODELS, setLoadingProgress), { assets, onRescue: fadeIn });
+  const world = createForestScene(await assets.load(FOREST_MODELS, setLoadingProgress), { assets, onRescue: fadeIn, onMessage: createMessagePanel() });
   onResize((width, height) => world.view.resize(width, height));
   const controls = new Controls({
+    action: (id) => world.interactions.use(id),
     jump: () => world.body.requestJump(),
     rotate: (yaw, pitch) => world.view.rotate(yaw, pitch),
     zoom: (factor) => world.view.zoom(factor),
@@ -49,6 +51,7 @@ async function start() {
     update: (step) => world.update(step, controls.move),
     render(blend, elapsed) {
       world.beforeRender(blend, elapsed);
+      controls.action.show(world.interactions.target);
       renderer.render(world.scene, world.view.camera);
       updateStatus(elapsed);
     },

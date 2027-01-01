@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { ThirdPersonCamera } from '../camera/third-person-camera.js';
+import { Interactions } from '../interaction/interactions.js';
+import { Signs } from '../interaction/signs.js';
 import { PlayerBody } from '../player/player-body.js';
 import { PlayerModel } from '../player/player-model.js';
 import { Collision } from '../world/collision.js';
@@ -22,7 +24,7 @@ const SITE_MODELS = ['ruins', 'ruins-light'];
 const HIDE_PLAYER_DISTANCE = 1.1;
 
 /** Emerald Forest with Aeren in it. */
-export function createForestScene([aeren, animations, forest, lightForest, riverside, villageModels, lightVillage], { assets, onRescue }) {
+export function createForestScene([aeren, animations, forest, lightForest, riverside, villageModels, lightVillage], { assets, onRescue, onMessage }) {
   const scene = new THREE.Scene();
   const environment = createEnvironment(scene);
   const collision = new Collision();
@@ -45,6 +47,9 @@ export function createForestScene([aeren, animations, forest, lightForest, river
   const water = new Water(kit);
   scene.add(stream.group, village.group, sites.group, water.group, ...bridges.meshes);
   const body = new PlayerBody(collision);
+  const interactions = new Interactions(collision, body);
+  const signs = new Signs({ kit, collision, interactions, onMessage });
+  scene.add(signs.group);
   const model = new PlayerModel(aeren, animations);
   scene.add(model.root);
   const view = new ThirdPersonCamera(collision, body.position);
@@ -88,6 +93,8 @@ export function createForestScene([aeren, animations, forest, lightForest, river
     collision,
     stream,
     sites,
+    interactions,
+    signs,
     get indoors() {
       return indoors;
     },
@@ -114,6 +121,8 @@ export function createForestScene([aeren, animations, forest, lightForest, river
     beforeRender(blend, elapsed) {
       stream.update(body.position);
       sites.update(elapsed, body.position, view.camera.position);
+      signs.update(body.position);
+      interactions.update(elapsed);
       model.place(body, blend);
       adapt(elapsed, model.root.position);
       view.update(elapsed, model.root.position);

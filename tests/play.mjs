@@ -1,6 +1,6 @@
 // Plays the production build in Chrome at iPhone size with real multi-touch input.
 // Run "npm run build" first. Pictures go to test-output.
-// "touch", "world", "water", "village" or "places" as an argument runs only that part, so all can run at the same time.
+// "touch", "world", "water", "village", "places" or "objects" as an argument runs only that part, so all can run at the same time.
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
@@ -9,7 +9,7 @@ import { preview } from 'vite';
 const OUTPUT = 'test-output';
 const part = process.argv[2] ?? 'all';
 const only = process.argv[3];
-const server = await preview({ preview: { port: { world: 4192, water: 4193, village: 4194, places: 4195 }[part] ?? 4182 } });
+const server = await preview({ preview: { port: { world: 4192, water: 4193, village: 4194, places: 4195, objects: 4196 }[part] ?? 4182 } });
 const browser = await chromium.launch({
   executablePath: process.env.CHROME_PATH ?? '/usr/bin/google-chrome',
   args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--no-sandbox'],
@@ -1325,6 +1325,260 @@ await check('the caves and ruins stay within the drawing budget', async () => {
     };
   });
   return checkBudget([[-87, -70], [-88, -82], [-93, -92], [-82, -96], [-75, -89], [76, 15], [86, 19], [95, 25], [98, 35], [103, 28], [103, 16], [94, 14], [98, 4], [104, -12], [104, -26], [108, -38], [97, -40], [47, -90], [50, -110], [60, -116]]);
+});
+
+section = 'objects';
+
+/** Aeren beside a thing, `away` from its edge in direction `angle`, looking at it unless `look` adds a turn. */
+await page.evaluate(() => {
+  const g = __game;
+  g.settleAt = async (x, z, feet) => {
+    g.body.place(x, z);
+    g.stream.settle(g.body.position);
+    for (let i = 0; i < 200 && Math.hypot(x, z) > 62 && g.sites.state !== 'ready'; i++) {
+      g.sites.update(0.1, g.body.position, g.view.camera.position);
+      await new Promise((done) => setTimeout(done, 20));
+    }
+    g.sites.settle(g.body.position);
+    if (feet !== undefined) g.body.position.y = g.collision.groundAt(x, z, feet + 0.3);
+    g.body.previous.copy(g.body.position);
+  };
+  g.stepAll = (seconds, right = 0, forward = 0) => {
+    for (let i = 0; i < seconds * 60; i++) {
+      g.update(1 / 60, { right, forward });
+      g.beforeRender(1, 1 / 60);
+    }
+  };
+  g.standBy = async (id, away = 0.7, angle = null, look = 0) => {
+    const thing = g.interactions.get(id);
+    const from = angle ?? thing.front ?? 0;
+    const distance = thing.size + away;
+    await g.settleAt(thing.x + Math.sin(from) * distance, thing.z + Math.cos(from) * distance, thing.y);
+    g.body.facing = from + Math.PI + look;
+    g.view.snap(g.body.position);
+    g.view.yaw = from;
+    g.stepAll(0.1);
+    return g.interactions.target?.id ?? null;
+  };
+});
+const actionAt = () => page.locator('#action').evaluate((button) => {
+  const box = button.getBoundingClientRect();
+  return [box.x + box.width / 2, box.y + box.height / 2];
+});
+const readable = () => page.evaluate(() => (document.getElementById('message').hidden ? null : document.getElementById('message').innerText));
+/** Stands by a thing with the game running, until the button is ready. */
+const standBy = async (...args) => {
+  await page.evaluate(async (list) => { __game.controls.releaseAll(); __game.signs.close(); await __game.standBy(...list); }, args);
+  await page.evaluate(() => __game.loop.start());
+  await page.locator('#action').waitFor({ state: 'visible', timeout: 5000 });
+  await wait(400);
+};
+const uses = () => page.evaluate(() => __game.interactions.uses);
+
+await check('the Action button is there only close by, in front and on the ground', async () => {
+  const result = await page.evaluate(async () => {
+    const wrong = [];
+    let reached = 0;
+    for (const { id, front = 0, single } of __game.interactions.all) {
+      if (single) continue;
+      if (await __game.standBy(id) !== id) wrong.push(`${id} not in front`);
+      let sides = 0;
+      for (let k = 0; k < 16; k++) if (await __game.standBy(id, 0.8, front + (k * Math.PI) / 8) === id) sides++;
+      if (sides < 5) wrong.push(`${id} from ${sides} sides only`);
+      reached += sides;
+      if (await __game.standBy(id, 0.7, null, Math.PI) === id) wrong.push(`${id} behind the back`);
+      if (await __game.standBy(id, 2.6) === id) wrong.push(`${id} from far away`);
+      await __game.standBy(id);
+      __game.body.requestJump();
+      __game.stepAll(0.35);
+      if (__game.interactions.target) wrong.push(`${id} in the air`);
+      __game.stepAll(1);
+    }
+    return { wrong, reached, count: __game.interactions.all.length };
+  });
+  assert.deepEqual(result.wrong, []);
+  return `${result.count} things, from ${result.reached} of ${result.count * 16} sides`;
+});
+
+await check('a sign is read and closed with the Action button, or by walking on', async () => {
+  const texts = [];
+  for (const id of await page.evaluate(() => __game.interactions.all.filter((thing) => thing.id.startsWith('sign')).map((thing) => thing.id))) {
+    await standBy(id);
+    const at = await actionAt();
+    assert.equal(await page.locator('#action').innerText(), 'อ่าน');
+    await touches('touchStart', { 1: at });
+    await wait(60);
+    assert.equal(await readable(), null, 'it reacts before the thumb is lifted');
+    await touches('touchEnd', {});
+    await wait(700);
+    texts.push((await readable())?.split('\n')[0]);
+    assert.equal(await page.locator('#action').innerText(), 'ปิด');
+    await touches('touchStart', { 1: at });
+    await touches('touchEnd', {});
+    await wait(300);
+    assert.equal(await readable(), null);
+  }
+  await standBy('sign-east');
+  await touches('touchStart', { 1: await actionAt() });
+  await touches('touchEnd', {});
+  await wait(300);
+  assert.ok(await readable());
+  await page.screenshot({ path: `${OUTPUT}/sign.png` });
+  await touches('touchStart', { 1: STICK });
+  await touches('touchMove', { 1: [STICK[0], STICK[1] + 70] });
+  await wait(1900);
+  await touches('touchEnd', {});
+  assert.equal(await readable(), null, 'still open after walking away');
+  assert.ok(texts.every(Boolean) && new Set(texts).size === texts.length, texts.join());
+  return texts.join(', ');
+});
+
+await check('nothing is used by accident', async () => {
+  await standBy('sign-east');
+  const at = await actionAt();
+  const before = await uses();
+  const expectNone = async (what) => assert.equal(await uses(), before, what);
+  const slideFrom = async (x, y) => {
+    await touches('touchStart', { 1: [x, y] });
+    await touches('touchMove', { 1: [(x + at[0]) / 2, (y + at[1]) / 2] });
+    await touches('touchMove', { 1: at });
+    await touches('touchEnd', {});
+  };
+  await slideFrom(at[0] - 40, at[1] - 130);
+  await expectNone('a camera finger that ends on the button');
+  await standBy('sign-east');
+  await touches('touchStart', { 1: at });
+  await touches('touchMove', { 1: [at[0] - 90, at[1] - 60] });
+  await touches('touchEnd', {});
+  await expectNone('a thumb that slides off');
+  await touches('touchStart', { 1: at });
+  await touches('touchCancel', {});
+  await expectNone('a cancelled touch');
+  await touches('touchStart', { 1: [at[0], at[1] - 110] });
+  await touches('touchEnd', {});
+  await touches('touchStart', { 1: [375, 150] });
+  await touches('touchEnd', {});
+  await expectNone('a tap on the scene');
+  // A thumb already on its way when the button appears.
+  await page.evaluate(async () => { await __game.standBy('sign-east', 3); });
+  await wait(300);
+  assert.ok(await page.locator('#action').isHidden());
+  await page.evaluate(async ([x, y]) => {
+    await __game.standBy('sign-east');
+    __game.controls.action.show(__game.interactions.target);
+    const button = document.getElementById('action');
+    for (const type of ['pointerdown', 'pointerup']) button.dispatchEvent(new PointerEvent(type, { pointerId: 77, clientX: x, clientY: y, bubbles: true }));
+  }, at);
+  await expectNone('a tap in the moment the button appears');
+  // The thing changes between touching and lifting.
+  await standBy('sign-east');
+  await touches('touchStart', { 1: at });
+  await page.evaluate(async () => { await __game.standBy('sign-west'); });
+  await wait(300);
+  await touches('touchEnd', {});
+  await expectNone('another thing in between');
+  // A fast double tap counts once.
+  await standBy('sign-east');
+  for (let i = 0; i < 2; i++) {
+    await touches('touchStart', { 1: at });
+    await touches('touchEnd', {});
+  }
+  await wait(200);
+  assert.equal(await uses(), before + 1, 'a double tap');
+  return '8 kinds of slips';
+});
+
+await check('joystick, camera and Action work at the same time', async () => {
+  await standBy('sign-east', 1.1);
+  const at = await actionAt();
+  const [before, count] = [await read(), await uses()];
+  const fingers = { 1: STICK };
+  await touches('touchStart', fingers);
+  fingers[1] = [STICK[0], STICK[1] - 22];
+  await touches('touchMove', fingers);
+  fingers[2] = [470, 90];
+  await touches('touchStart', fingers);
+  fingers[2] = [540, 90];
+  await touches('touchMove', fingers);
+  fingers[3] = at;
+  await touches('touchStart', fingers);
+  const during = await read();
+  fingers[2] = [560, 95];
+  await touches('touchMove', fingers);
+  // Lifts only the thumb on the button. The other two go on.
+  await touches('touchEnd', { 3: at });
+  delete fingers[3];
+  fingers[2] = [575, 95];
+  await touches('touchMove', fingers);
+  const after = await read();
+  await touches('touchEnd', {});
+  assert.equal(await uses(), count + 1, 'not used');
+  assert.ok(during.move.forward > 0.1 && after.move.forward > 0.1, 'the joystick let go');
+  assert.ok(Math.abs(after.yaw - before.yaw) > 0.4 && after.yaw !== during.yaw, 'the camera stopped');
+});
+
+await check('the Action button fits every iPhone screen', async () => {
+  await standBy('sign-east');
+  await page.evaluate(() => __game.interactions.use('sign-east'));
+  await wait(200);
+  const report = [];
+  for (const [width, height] of [[568, 320], [667, 375], [750, 324], [844, 390], [932, 430], [956, 440], [390, 844], [320, 568]]) {
+    await page.setViewportSize({ width, height });
+    await wait(250);
+    const wrong = await page.evaluate(() => {
+      const box = (id) => document.getElementById(id).getBoundingClientRect();
+      const [action, jump, settings, message, stick] = ['action', 'jump', 'settings-open', 'message', 'stick'].map(box);
+      const found = [];
+      const apart = (a, b) => Math.hypot(a.x + a.width / 2 - b.x - b.width / 2, a.y + a.height / 2 - b.y - b.height / 2) - a.width / 2 - b.width / 2;
+      if (apart(action, jump) < 8) found.push(`touches Jump, ${apart(action, jump).toFixed(0)}`);
+      if (apart(action, stick) < 8) found.push('touches the joystick');
+      if (action.width < 76) found.push('small');
+      const thumb = Math.hypot(innerWidth - action.x - action.width / 2, innerHeight - action.y - action.height / 2);
+      if (thumb > 200) found.push(`far from the corner, ${thumb.toFixed(0)}`);
+      const overlap = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+      for (const [name, other] of Object.entries({ action, jump, settings, stick })) if (overlap(message, other)) found.push(`the text covers ${name}`);
+      if (message.left < 0 || message.right > innerWidth || action.left < innerWidth * 0.42) found.push('out of place');
+      return found;
+    });
+    if (wrong.length) report.push(`${width}x${height}: ${wrong.join(', ')}`);
+  }
+  await page.setViewportSize({ width: 750, height: 324 });
+  await wait(300);
+  assert.equal(report.join('; '), '');
+  return '8 sizes';
+});
+
+await page.evaluate(() => __game.loop.stop());
+await check('nobody gets stuck at the new things', async () => {
+  const result = await page.evaluate(async () => {
+    const { body, interactions } = __game;
+    const stuck = [];
+    let spots = 0;
+    for (const thing of interactions.all) {
+      for (let k = 0; k < 16; k++) {
+        const angle = (k * Math.PI) / 8;
+        const distance = thing.size + 0.7;
+        await __game.settleAt(thing.x + Math.sin(angle) * distance, thing.z + Math.cos(angle) * distance, thing.y);
+        // Runs against the thing first, so that Aeren ends where it pushes back.
+        for (let i = 0; i < 40; i++) body.update(1 / 60, -Math.sin(angle), -Math.cos(angle));
+        const [x, y, z] = body.position.toArray();
+        let ways = 0;
+        for (let turn = 0; turn < 16; turn++) {
+          body.position.set(x, y, z);
+          body.previous.copy(body.position);
+          body.velocity.set(0, 0, 0);
+          body.grounded = true;
+          for (let i = 0; i < 45; i++) body.update(1 / 60, Math.sin((turn * Math.PI) / 8), Math.cos((turn * Math.PI) / 8));
+          if (Math.hypot(body.position.x - x, body.position.z - z) > 1) ways++;
+        }
+        spots++;
+        if (ways < 4) stuck.push(`${thing.id} at ${x.toFixed(1)}, ${z.toFixed(1)}: ${ways}`);
+      }
+    }
+    return { stuck, spots };
+  });
+  assert.deepEqual(result.stuck, []);
+  return `${result.spots} spots, at least 4 of 16 ways out of each`;
 });
 
 section = 'end';

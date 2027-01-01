@@ -1,3 +1,5 @@
+import { ActionButton } from './action-button.js';
+
 const STICK_RADIUS = 56;
 const DEAD_ZONE = 0.14;
 /** Share of the screen width that belongs to the joystick. */
@@ -9,8 +11,8 @@ const KEYS = {
 };
 
 /**
- * Touch input. Every finger keeps the job it got when it landed: joystick, camera
- * or Jump. Two camera fingers pinch to zoom. Keys and a mouse work for testing.
+ * Touch input. Every finger keeps the job it got when it landed: joystick, camera,
+ * Jump or Action. Two camera fingers pinch to zoom. Keys and a mouse work for testing.
  */
 export class Controls {
   #layer = document.getElementById('touch');
@@ -23,11 +25,14 @@ export class Controls {
   #keys = new Set();
   #move = { right: 0, forward: 0 };
   #on;
+  /** The Action button. `show()` tells it what it is for. */
+  action;
   /** Camera turning speed. 1 is normal. */
   sensitivity = 1;
 
   constructor(handlers) {
     this.#on = handlers;
+    this.action = new ActionButton(handlers.action);
     const layer = this.#layer;
     layer.addEventListener('pointerdown', (event) => this.#down(event));
     layer.addEventListener('pointermove', (event) => this.#moved(event));
@@ -49,6 +54,7 @@ export class Controls {
 
     addEventListener('keydown', (event) => {
       if (event.code === 'Space' && !event.repeat) this.#on.jump();
+      if (event.code === 'KeyE' && !event.repeat) this.action.press();
       if (event.code in KEYS || event.code === 'Space') event.preventDefault();
       if (event.code in KEYS) this.#keys.add(event.code);
     });
@@ -77,6 +83,7 @@ export class Controls {
   releaseAll() {
     this.#releaseStick();
     this.#releaseJump();
+    this.action.release();
     this.#view.clear();
     this.#keys.clear();
   }
@@ -164,7 +171,7 @@ export class Controls {
   #blockBrowserGestures() {
     const stop = (event) => event.cancelable && event.preventDefault();
     // Buttons such as Reload still need their normal taps.
-    const stopOnGame = (event) => event.target.closest('#touch, #jump, #game') && stop(event);
+    const stopOnGame = (event) => event.target.closest('#touch, #jump, #action, #game') && stop(event);
     for (const type of ['touchstart', 'touchmove', 'touchend']) document.addEventListener(type, stopOnGame, { passive: false });
     for (const type of ['gesturestart', 'gesturechange', 'dblclick', 'contextmenu', 'selectstart', 'dragstart']) {
       document.addEventListener(type, stop, { passive: false });

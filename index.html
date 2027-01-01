@@ -10,7 +10,7 @@
     <meta name="theme-color" content="#16302b" />
     <link rel="icon" href="data:," />
     <title>Legends of the Lost Realm</title>
-    <meta name="claude:search" content="A 3D fantasy adventure game in development. A young adventurer in a blue scarf explores a large colorful forest with hills, a river, waterfalls, two bridges, the village of Willowbrook, dirt roads and cliffs. Move with the joystick on the left, drag the right side to turn the camera, pinch to zoom, and tap the button to jump." />
+    <meta name="claude:search" content="A 3D fantasy adventure game in development. A young adventurer in a blue scarf explores a large colorful forest with hills, a river, waterfalls, two bridges, the village of Willowbrook, dirt roads and cliffs. Move with the joystick on the left, drag the right side to turn the camera, pinch to zoom, tap the button to jump, and use signs and other things with the Action button." />
     <link rel="stylesheet" href="/src/ui/style.css" />
   </head>
   <body>
@@ -22,6 +22,14 @@
     <button id="jump" type="button" aria-label="Jump" hidden>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 4.5 12H9v7h6v-7h4.5z" /></svg>
     </button>
+    <button id="action" type="button" lang="th" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path id="action-icon" /></svg>
+      <span id="action-label"></span>
+    </button>
+    <div id="message" role="status" lang="th" hidden>
+      <h2 id="message-title"></h2>
+      <p id="message-text"></p>
+    </div>
     <div id="status" hidden></div>
     <button id="settings-open" type="button" aria-label="Settings" hidden>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9" /><circle cx="15" cy="7" r="2.2" /><circle cx="9" cy="17" r="2.2" /></svg>

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { SIGNS } from '../src/interaction/objects-plan.js';
 import { layoutFor } from '../src/world/forest-layout.js';
 import { BUILDINGS, DECORATIONS, insideBuilding } from '../src/world/village-plan.js';
 import { HOLLOWS, WALL, depthInside, hollowAt, roofOver } from '../src/world/hollows.js';
@@ -88,4 +89,13 @@ test('caves are high and wide enough, closed on all sides and under solid rock',
 test('the start stays where it was', async () => {
   const source = await readFile(new URL('../src/player/player-body.js', import.meta.url), 'utf8');
   assert.match(source, /constructor\(collision\) \{\s*this\.#collision = collision;\s*this\.place\(0, 0\);/);
+});
+
+test('signs leave the roads free and nothing grows through them', () => {
+  for (const { id, x, z } of SIGNS) {
+    assert.ok(roadDistance(x, z) > 2.3, `${id} stands on the road`);
+    assert.ok(!insideBuilding(x, z, 1), `${id} stands in a house`);
+    const near = everything.filter((prop) => prop.kind !== 'grass' && Math.hypot(prop.x - x, prop.z - z) < 1.6);
+    assert.deepEqual(near, [], id);
+  }
 });
