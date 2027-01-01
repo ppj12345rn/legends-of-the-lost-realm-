@@ -3,7 +3,8 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { layoutFor } from '../src/world/forest-layout.js';
 import { BUILDINGS, DECORATIONS, insideBuilding } from '../src/world/village-plan.js';
-import { heightAt } from '../src/world/terrain.js';
+import { HOLLOWS, WALL, depthInside, hollowAt, roofOver } from '../src/world/hollows.js';
+import { ceilingOver, heightAt, hollowOf } from '../src/world/terrain.js';
 import { naturalRim, riverDistance, roadDistance, roadPoints } from '../src/world/world-map.js';
 
 const everything = [];
@@ -58,3 +59,33 @@ test('Willowbrook has the approved buildings, apart from each other and off the 
 });
 
 test('a chunk is the same every time', () => assert.deepEqual(layoutFor(3, -4), layoutFor(3, -4)));
+
+
+test('caves are high and wide enough, closed on all sides and under solid rock', () => {
+  for (const hollow of HOLLOWS) {
+    for (const { half, height } of hollow.paths) assert.ok(half * 2 - hollow.rough >= 4 && height >= 4.9, `${hollow.name} has a narrow or low path`);
+    const { west, east, north, south } = hollow.bounds;
+    for (let z = north; z < south; z++) {
+      for (let x = west; x < east; x++) {
+        const { distance } = hollowAt(hollow, x, z);
+        const [px, pz] = [x + 1e-3, z + 1e-3];
+        const where = `${hollow.name} at ${x}, ${z}`;
+        if (hollowOf(px, pz, -99) && distance < 1) {
+          const ceiling = ceilingOver(px, pz, -99);
+          assert.ok(heightAt(px, pz) - ceiling > 0.5, `${where}: the roof is thin`);
+          if (distance < 0) assert.ok(ceiling - heightAt(px, pz, -99) > 4.2, `${where}: the ceiling is low`);
+        }
+        // Where a roof ends at the side, the rock must be whole, or there would be a gap.
+        const isOpen = (cx, cz) => !roofOver(hollow, cx, cz);
+        if (distance < WALL && roofOver(hollow, x, z) && depthInside(hollow, x, z + 1) > 0) {
+          assert.ok(!isOpen(x + 1, z) && !isOpen(x - 1, z), `${where}: open at the side`);
+        }
+      }
+    }
+  }
+});
+
+test('the start stays where it was', async () => {
+  const source = await readFile(new URL('../src/player/player-body.js', import.meta.url), 'utf8');
+  assert.match(source, /constructor\(collision\) \{\s*this\.#collision = collision;\s*this\.place\(0, 0\);/);
+});

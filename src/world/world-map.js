@@ -18,11 +18,12 @@ const CLEARING_PATH = [[-25, 9], [-16, 11], [-8, 5], [0, 1], [8, -3], [13, -11],
 
 const ROADS = {
   village: [[-25, 9], [-36, 22], [-50, 44], [-66, 60], [-70, 65]],
-  cave: [[-25, 9], [-40, 0], [-56, -22], [-70, -46], [-84, -66]],
+  cave: [[-25, 9], [-40, 0], [-56, -22], [-70, -46], [-84, -66], [-86.8, -75]],
   ruins: [[22, -15], [33, -9], [41, -1], [50, 2], [59, 5], [74, 14], [95, 25]],
   viewpoint: [[22, -15], [27, -34], [14, -58], [-8, -84]],
   waterfall: [[-8, -84], [14, -94], [34, -91], [47, -87]],
   grove: [[-69, 71], [-48, 75], [-18, 77], [18, 84], [48, 100], [80, 98]],
+  garden: [[96, 12], [97.5, 8], [99, 4.5]],
   loop: [[80, 98], [100, 84], [106, 58], [95, 25]],
 };
 
@@ -37,18 +38,24 @@ const DEEP = 1.7;
 const SHALLOW = 0.7;
 export const POOL = { x: 60, z: -94, radius: 7 };
 
+/** Quiet water in the hidden garden, shallow enough to wade through. */
+export const POND = { x: 99.5, z: -36.5, radius: 4, level: 2.05 };
+
 /** Level ground for landmarks. `clear` keeps plants away. */
 export const PLACES = {
   village: { ...VILLAGE, radius: 34, height: 1.6, clear: 35 },
   mill: { x: VILLAGE.x - 34, z: VILLAGE.z - 4, radius: 10, height: 1.6, clear: 14 },
-  ruins: { x: 95, z: 25, radius: 17, height: 4.2, clear: 15 },
+  ruins: { x: 95, z: 25, radius: 17, height: 4.2, clear: 19 },
   grove: { x: 80, z: 98, radius: 11, height: 1.2, clear: 9 },
-  cave: { x: -86, z: -68, radius: 8, height: 2.5, clear: 9 },
+  cave: { x: -86, z: -66, radius: 7, height: 2.5, clear: 7 },
+  garden: { x: 104, z: -35, radius: 13, height: 2.2, clear: 11 },
   pool: { x: 60, z: -92, radius: 10, height: 3.3, clear: 14 },
 };
 export const VIEWPOINT = { x: -8, z: -84, radius: 24, height: 9 };
-/** The hill that will hold the cave. */
-export const CAVE_HILL = { x: -94, z: -84, radius: 17, height: 11 };
+/** The rocky hill around the cave, steep on all sides. */
+export const CAVE_HILL = { x: -87, z: -91, radiusX: 24, radiusZ: 18.5, height: 13.5 };
+/** A ring of rock that hides a garden. */
+export const GARDEN_RING = { x: 104, z: -35, inner: 11.5, outer: 20.5, height: 11.5 };
 /** The cliff steps forward here, where the waterfall will be. */
 const WATERFALL = { x: 60, width: 20, depth: 27 };
 

@@ -7,7 +7,10 @@ import { createRenderer } from './core/renderer.js';
 import { openNewestRelease } from './core/updates.js';
 import { FOREST_MODELS, createForestScene } from './scenes/forest-scene.js';
 import { fadeIn, hideLoading, setLoadingProgress, showError, showNotice } from './ui/screens.js';
-import { heightAt } from './world/terrain.js';
+import * as hollows from './world/hollows.js';
+import { layoutFor } from './world/forest-layout.js';
+import * as sitesPlan from './world/sites-plan.js';
+import * as terrain from './world/terrain.js';
 import { CROSSINGS } from './world/bridges.js';
 import * as village from './world/village-plan.js';
 import * as map from './world/world-map.js';
@@ -18,7 +21,8 @@ async function start() {
   if (await openNewestRelease()) return;
   const canvas = document.getElementById('game');
   const { renderer, onResize, setMaxPixelRatio } = createRenderer(canvas);
-  const world = createForestScene(await new Assets().load(FOREST_MODELS, setLoadingProgress), { onRescue: fadeIn });
+  const assets = new Assets();
+  const world = createForestScene(await assets.load(FOREST_MODELS, setLoadingProgress), { assets, onRescue: fadeIn });
   onResize((width, height) => world.view.resize(width, height));
   const controls = new Controls({
     jump: () => world.body.requestJump(),
@@ -60,7 +64,7 @@ async function start() {
   document.getElementById('touch').hidden = false;
   document.getElementById('jump').hidden = false;
   // The automated tests read the game state from here.
-  if (location.hash === '#test') globalThis.__game = { ...world, map: { ...map, CROSSINGS }, village, heightAt, renderer, loop, controls };
+  if (location.hash === '#test') globalThis.__game = Object.assign(world, { map: { ...map, CROSSINGS }, village, heightAt: terrain.heightAt, renderer, loop, controls, hollows, sitesPlan, terrain, props: (x, z) => JSON.stringify(layoutFor(Math.floor(x / 20), Math.floor(z / 20)).filter((prop) => prop.kind !== 'grass' && Math.hypot(prop.x - x, prop.z - z) < 4)) });
 }
 
 start().catch(showError);

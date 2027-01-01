@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createRandom } from './random.js';
 import { heightAt } from './terrain.js';
-import { POOL, levelAlong, naturalRim, riverDepth, riverPoints, smoothstep } from './world-map.js';
+import { POND, POOL, levelAlong, naturalRim, riverDepth, riverPoints, smoothstep } from './world-map.js';
 
 /** The river is cut into pieces, so that only the part in view is drawn. */
 const PIECES = 8;
@@ -22,7 +22,8 @@ export class Water {
     const material = createWaterMaterial(this.#time);
     const size = (riverPoints.length - 1) / PIECES;
     for (let i = 0; i < PIECES; i++) this.#add(new THREE.Mesh(riverPiece(i * size, (i + 1) * size), material));
-    this.#add(new THREE.Mesh(poolSurface(), material));
+    this.#add(new THREE.Mesh(poolSurface(POOL, POOL.radius + HALF_WIDTH, levelAlong(0) - 0.02), material));
+    this.#add(new THREE.Mesh(poolSurface(POND, POND.radius, POND.level), material));
     this.#add(new THREE.Mesh(waterfall(), material));
     const spray = createSprayMaterial(this.#time);
     const edge = riverPoints.find(({ x, z }) => z > 100 && naturalRim(x, z) > 0);
@@ -111,13 +112,13 @@ function riverPiece(first, last) {
   });
 }
 
-function poolSurface() {
+/** Round water, `reach` units wide from its middle. */
+function poolSurface(middle, reach, y) {
   return surface(6, 28, (row, column) => {
     const angle = (column / 28) * Math.PI * 2;
-    const radius = (row / 6) * (POOL.radius + HALF_WIDTH);
-    const x = POOL.x + Math.sin(angle) * radius;
-    const z = POOL.z + Math.cos(angle) * radius;
-    const y = levelAlong(0) - 0.02;
+    const radius = (row / 6) * reach;
+    const x = middle.x + Math.sin(angle) * radius;
+    const z = middle.z + Math.cos(angle) * radius;
     return { x, y, z, depth: y - heightAt(x, z), along: radius, across: angle * 5, fall: 0 };
   });
 }
@@ -277,5 +278,7 @@ function waterPlants(models) {
     geometry.scale(scale, scale, scale).rotateY(random() * 7).translate(x, lily ? level + 0.03 : heightAt(x, z) - 0.05, z);
     groups[Math.floor((i / riverPoints.length) * PIECES)].push(geometry);
   }
+  groups.push([[-1.4, 0.6, 5.5], [0.3, -1.5, 6.5], [1.5, 1, 5]].map(([x, z, scale], i) =>
+    models.geometry(i % 2 ? 'waterlily_B' : 'waterlily_A').scale(scale, scale, scale).rotateY(i * 2).translate(POND.x + x, POND.level + 0.03, POND.z + z)));
   return groups.filter((parts) => parts.length).map((parts) => mergeGeometries(parts));
 }

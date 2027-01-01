@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CHUNK_SIZE, heightAt } from './terrain.js';
+import { withShadow } from './props.js';
 import { BUILDINGS, DECORATIONS, STEPS } from './village-plan.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -44,7 +45,8 @@ export class Village {
       else if (item.solid) solids.push({ kind: 'rock', geometry });
       return geometry;
     });
-    return { geometry: parts.length ? mergeGeometries(parts) : null, solids };
+    const light = this.#itemsIn(cx, cz).map((item) => this.#place(this.#light, item));
+    return { geometry: withShadow(parts, light), solids };
   }
 
   far(cx, cz) {

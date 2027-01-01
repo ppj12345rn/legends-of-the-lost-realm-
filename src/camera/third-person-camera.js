@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { heightAt, waterAt } from '../world/terrain.js';
+import { ceilingOver, heightAt, waterAt } from '../world/terrain.js';
 
 const TARGET_HEIGHT = 1.5;
 const MIN_PITCH = -0.3;
@@ -10,6 +10,10 @@ const GROUND_GAP = 0.35;
 /** Space kept in front of an obstacle, so the picture never cuts into it. */
 const WALL_GAP = 0.35;
 const NEAR = 0.1;
+/** In caves the camera comes closer, little by little, before the walls would push it. */
+const CAVE_DISTANCE = 4.6;
+/** Space between the camera and a ceiling. */
+const CEILING_GAP = 0.3;
 
 /** Orbits the player, follows smoothly and moves in front of obstacles. */
 export class ThirdPersonCamera {
@@ -17,6 +21,8 @@ export class ThirdPersonCamera {
   yaw = Math.PI;
   pitch = 0.32;
   distance = 6;
+  /** How far inside a cave the player is, 0 to 1. */
+  indoors = 0;
   #collision;
   #shownDistance = 6;
   #wantedDistance = 6;
@@ -50,6 +56,11 @@ export class ThirdPersonCamera {
     this.#wantedDistance = THREE.MathUtils.clamp(this.#wantedDistance * factor, MIN_DISTANCE, MAX_DISTANCE);
   }
 
+  get #goal() {
+    const limit = THREE.MathUtils.lerp(MAX_DISTANCE, CAVE_DISTANCE, this.indoors);
+    return Math.min(this.#wantedDistance, limit);
+  }
+
   /** Turns a joystick direction (right, forward) into a world direction. */
   toWorld(right, forward, target) {
     const sin = Math.sin(this.yaw);
@@ -65,7 +76,7 @@ export class ThirdPersonCamera {
     target.z = THREE.MathUtils.damp(target.z, player.z, 16, elapsed);
     target.y = THREE.MathUtils.damp(target.y, player.y + TARGET_HEIGHT, 9, elapsed);
 
-    this.distance = THREE.MathUtils.damp(this.distance, this.#wantedDistance, 14, elapsed);
+    this.distance = THREE.MathUtils.damp(this.distance, this.#goal, 14 - 10 * this.indoors, elapsed);
     const flat = Math.cos(this.pitch);
     const direction = this.#direction.set(Math.sin(this.yaw) * flat, Math.sin(this.pitch), Math.cos(this.yaw) * flat);
     const free = this.#freeDistance(target, direction, this.distance);
@@ -74,8 +85,17 @@ export class ThirdPersonCamera {
 
     const { camera } = this;
     camera.position.copy(target).addScaledVector(direction, this.#shownDistance);
-    const { x, z } = camera.position;
-    camera.position.y = Math.max(camera.position.y, Math.max(heightAt(x, z), waterAt(x, z)) + GROUND_GAP);
+    if (ceilingOver(target.x, target.z, target.y) < Infinity) {
+      // In a tight corner even the shortest distance can end in the rock.
+      while (this.#shownDistance > 0.05 && touchesRock(camera.position)) {
+        this.#shownDistance *= 0.7;
+        camera.position.copy(target).addScaledVector(direction, this.#shownDistance);
+      }
+      camera.lookAt(target);
+      return;
+    }
+    const { x, y, z } = camera.position;
+    camera.position.y = Math.max(y, Math.max(heightAt(x, z, y), waterAt(x, z)) + GROUND_GAP);
     camera.lookAt(target);
   }
 
@@ -97,4 +117,12 @@ export class ThirdPersonCamera {
     }
     return Math.max(Math.min(free * reach - WALL_GAP, distance), 0.4);
   }
+}
+
+/** True when the picture would cut into the floor, a wall or the ceiling of a cave. */
+function touchesRock({ x, y, z }) {
+  for (const [dx, dz] of [[0, 0], [0.12, 0], [-0.12, 0], [0, 0.12], [0, -0.12]]) {
+    if (y < heightAt(x + dx, z + dz, y + CEILING_GAP / 2) + 0.12) return true;
+  }
+  return false;
 }

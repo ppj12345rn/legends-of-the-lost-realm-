@@ -28,7 +28,13 @@ export class Props {
       parts[prop.kind === 'grass' ? 'grass' : 'standing'].push(geometry);
       if (prop.kind === 'tree' || prop.kind === 'rock') parts.solids.push({ kind: prop.kind, geometry });
     }
-    return { standing: join(parts.standing), grass: join(parts.grass), solids: parts.solids };
+    const light = layoutFor(cx, cz).filter(({ kind }) => kind !== 'grass').map((prop) => this.#place(this.#light, prop));
+    return { standing: withShadow(parts.standing, light), grass: join(parts.grass), solids: parts.solids };
+  }
+
+  /** A copy of one model, for other parts of the world. */
+  model(name, light) {
+    return (light ? this.#light : this.#full).get(name).clone();
   }
 
   far(cx, cz) {
@@ -57,6 +63,28 @@ function readModels({ scene }) {
     models.set(node.name, geometry);
   });
   return models;
+}
+
+/**
+ * Joins the full models for the picture and the light ones for the shadow into one geometry.
+ * Shadows are soft, so the light models look the same there and need far fewer triangles.
+ */
+export function withShadow(parts, light) {
+  if (!parts.length) return null;
+  const count = parts.reduce((sum, part) => sum + part.getIndex().count, 0);
+  const geometry = mergeGeometries([...parts, ...light]);
+  geometry.setDrawRange(0, count);
+  geometry.userData.shadow = [count, geometry.getIndex().count - count];
+  return geometry;
+}
+
+/** Lets a mesh made by `withShadow` switch to its light models while the shadow is drawn. */
+export function castLightShadow(mesh) {
+  const { shadow } = mesh.geometry.userData;
+  const { start, count } = mesh.geometry.drawRange;
+  mesh.castShadow = shadow[1] > 0;
+  mesh.onBeforeShadow = () => mesh.geometry.setDrawRange(...shadow);
+  mesh.onAfterShadow = () => mesh.geometry.setDrawRange(start, count);
 }
 
 const join = (geometries) => (geometries.length ? mergeGeometries(geometries) : null);

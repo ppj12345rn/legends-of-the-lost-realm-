@@ -1,4 +1,4 @@
-import { heightAt } from './terrain.js';
+import { ceilingOver, heightAt } from './terrain.js';
 
 /** How high the player can step without jumping. */
 const STEP_UP = 0.35;
@@ -6,6 +6,8 @@ const STEP_UP = 0.35;
 const BODY_HEIGHT = 2.2;
 const EDGE = 1e-3;
 const CELL = 6;
+/** Space the camera keeps below the roof of a cave. */
+const CEILING_GAP = 0.3;
 
 /**
  * Collision for trees and rocks. Each one keeps an outline seen from above, used
@@ -89,7 +91,7 @@ export class Collision {
 
   /** Highest surface at this spot that the feet can reach. */
   groundAt(x, z, feet) {
-    let ground = heightAt(x, z);
+    let ground = heightAt(x, z, feet);
     for (const solid of this.#near(x, z, x, z)) {
       if (solid.kind === 'tree') continue;
       const top = topAt(solid, x, z, feet + STEP_UP);
@@ -100,7 +102,7 @@ export class Collision {
 
   /** Lowest part of a building or bridge above someone this wide, such as a roof edge. */
   ceilingAt(x, z, feet, radius) {
-    let ceiling = Infinity;
+    let ceiling = ceilingOver(x, z, feet);
     for (const solid of this.#near(x - radius, z - radius, x + radius, z + radius)) {
       if (!isExact(solid)) continue;
       const check = (height) => {
@@ -124,7 +126,7 @@ export class Collision {
     for (let pass = 0; pass < 4 && left > 0; pass++) {
       let moved = false;
       for (const solid of this.#near(position.x - radius, position.z - radius, position.x + radius, position.z + radius)) {
-        if (position.y > solid.bounds.maxY) continue;
+        if (position.y > solid.bounds.maxY || position.y + BODY_HEIGHT < solid.bounds.minY) continue;
         if (solid.kind === 'structure') {
           if (previous) stopAt(position, previous, radius * 0.75, (x, z) => blocksBody(solid, x, z, position.y));
           continue;
@@ -169,10 +171,12 @@ export class Collision {
         if (hit < nearest) nearest = hit;
       }
     }
-    const steps = Math.ceil(Math.hypot(dx, dz) / 0.3);
+    // Under a ceiling, steep views need checks as close together as flat ones.
+    const steps = Math.ceil(Math.hypot(dx, ceilingOver(from.x, from.z, from.y) < Infinity ? dy : 0, dz) / 0.3);
     for (let i = 1; i <= steps && i / steps < nearest; i++) {
       const t = i / steps;
-      if (from.y + dy * t < heightAt(from.x + dx * t, from.z + dz * t) + 0.2) nearest = Math.max(0, (i - 1) / steps);
+      const y = from.y + dy * t;
+      if (y < heightAt(from.x + dx * t, from.z + dz * t, y + CEILING_GAP) + 0.2) nearest = Math.max(0, (i - 1) / steps);
     }
     return nearest;
   }

@@ -1,6 +1,6 @@
 // Plays the production build in Chrome at iPhone size with real multi-touch input.
 // Run "npm run build" first. Pictures go to test-output.
-// "touch", "world", "water" or "village" as an argument runs only that part, so all can run at the same time.
+// "touch", "world", "water", "village" or "places" as an argument runs only that part, so all can run at the same time.
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
@@ -8,7 +8,8 @@ import { preview } from 'vite';
 
 const OUTPUT = 'test-output';
 const part = process.argv[2] ?? 'all';
-const server = await preview({ preview: { port: { world: 4192, water: 4193, village: 4194 }[part] ?? 4182 } });
+const only = process.argv[3];
+const server = await preview({ preview: { port: { world: 4192, water: 4193, village: 4194, places: 4195 }[part] ?? 4182 } });
 const browser = await chromium.launch({
   executablePath: process.env.CHROME_PATH ?? '/usr/bin/google-chrome',
   args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--no-sandbox'],
@@ -23,6 +24,7 @@ let failed = 0;
 let section = 'touch';
 async function check(name, run) {
   if (part !== 'all' && part !== section && section !== 'end') return;
+  if (only && !name.includes(only)) return;
   try {
     const detail = await run();
     console.log(`PASS  ${name}${detail ? `  (${detail})` : ''}`);
@@ -322,7 +324,8 @@ await check('20 minutes of random running and jumping never breaks collision', a
         __game.run(1, Math.cos(turn), Math.sin(turn), () => {
           if (random() < 0.03) body.requestJump();
           const { x, y, z } = body.position;
-          worst.under = Math.max(worst.under, collision.groundAt(x, z, y) - y);
+          const under = collision.groundAt(x, z, y) - y;
+          if (under > worst.under) [worst.under, worst.underAt] = [under, `${x.toFixed(2)}, ${y.toFixed(2)}, ${z.toFixed(2)}, grounded ${body.grounded}, before ${body.previous.toArray().map((value) => value.toFixed(2))}`];
           const before = { x, y, z };
           collision.resolve(before, 0.38);
           if (body.rescues !== rescues) stream.settle(body.position);
@@ -337,7 +340,7 @@ await check('20 minutes of random running and jumping never breaks collision', a
     }
     return worst;
   });
-  assert.ok(result.under < 0.01, `sank ${result.under}`);
+  assert.ok(result.under < 0.01, `sank ${result.under.toFixed(2)} at ${result.underAt}`);
   assert.ok(result.inside <= 6, `inside an obstacle for ${result.inside} steps`);
   assert.ok(result.leap < 0.25, JSON.stringify(result));
   return `longest overlap ${result.inside} steps of 1/60 s`;
@@ -972,6 +975,262 @@ await check('the village stays within the drawing budget', async () => {
     return list;
   });
   return checkBudget(spots);
+});
+
+section = 'places';
+
+/** Waits for the models of the caves and ruins, then stands at a spot, on the floor of a hollow if there is one. */
+await page.evaluate(() => {
+  __game.enter = (x, z, below = true) => {
+    const { body, stream, sites, terrain, view } = __game;
+    body.place(x, z);
+    if (below) body.position.y = terrain.heightAt(x, z, -99);
+    body.previous.copy(body.position);
+    stream.settle(body.position);
+    sites.settle(body.position);
+    view.snap(body.position);
+  };
+  /** Distance the camera is inside rock, or a wall between it and Aeren. Empty when the view is fine. */
+  __game.cameraProblem = () => {
+    const { view, terrain, model } = __game;
+    const { camera } = view;
+    const corner = camera.position.clone();
+    for (const [sx, sy] of [[0, 0], [-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      corner.set(sx, sy, -1).unproject(camera);
+      const ground = terrain.heightAt(corner.x, corner.z, corner.y);
+      if (corner.y < ground - 0.02) return `in rock by ${(ground - corner.y).toFixed(2)} (camera ${camera.position.toArray().map((value) => value.toFixed(1))}, ${view.shownDistance.toFixed(2)} away)`;
+    }
+    const head = { ...model.root.position, x: model.root.position.x, y: model.root.position.y + 1.5, z: model.root.position.z };
+    for (let i = 1; i < 20; i++) {
+      const t = i / 20;
+      const [x, y, z] = ['x', 'y', 'z'].map((axis) => head[axis] + (camera.position[axis] - head[axis]) * t);
+      if (y < terrain.heightAt(x, z, y) - 0.25) return 'rock between';
+    }
+    return '';
+  };
+});
+
+await check('the models of the caves and ruins are fetched only when Aeren comes near', async () => {
+  const before = await page.evaluate(() => {
+    const names = () => performance.getEntriesByType('resource').map(({ name }) => name).filter((name) => /ruins/.test(name)).length;
+    __game.body.place(0, 0);
+    for (let i = 0; i < 30; i++) __game.sites.update(1 / 60, __game.body.position, __game.view.camera.position);
+    const start = names();
+    __game.body.place(70, 10);
+    __game.sites.update(1 / 60, __game.body.position, __game.view.camera.position);
+    return start;
+  });
+  await page.waitForFunction(() => __game.sites.state === 'ready', null, { timeout: 20_000 });
+  assert.equal(before, 0, 'they were fetched at the start');
+});
+
+/** Ways through every place. `true` after a spot means it lies under a roof. */
+const WAYS = {
+  'forest cave, hall': [[-86.5, -64], [-87, -74], [-88, -81, true], [-91, -88, true], [-94, -91.5, true], [-97, -95, true]],
+  'forest cave, branch': [[-94, -96.5, true], [-88, -96, true], [-83.5, -95.9, true], [-77.5, -95.5, true], [-75, -91, true], [-75.5, -88, true]],
+  'through the gate into the courtyard': [[74, 14], [80, 18], [84, 19], [92, 22.5], [97, 25], [97.5, 34], [98, 42]],
+  'down to the room under the ruins': [[97.5, 33.5], [99, 34.6], [103, 34.6], [103, 31], [103, 24], [103, 20, true], [103, 15, true], [96, 13.5, true], [93.5, 15.5, true]],
+  'north gap towards the garden': [[97.5, 25], [97.3, 16], [97, 11], [98.5, 5], [102.5, -3]],
+  'hidden garden': [[102.5, -3], [104, -11], [104, -17], [104.2, -20, true], [104, -25], [104, -30], [108.4, -37], [106, -41.5]],
+  'cave behind the waterfall': [[47, -89], [47.6, -98], [50, -105], [50.4, -111], [51, -116, true], [55, -118, true], [60, -117, true], [61, -111, true], [60.7, -108, true]],
+};
+
+for (const [name, way] of Object.entries(WAYS)) {
+  await check(`Aeren and the camera get through: ${name}`, async () => {
+    const result = await page.evaluate((list) => {
+      const { body, view, enter, run, model, cameraProblem, beforeRender } = __game;
+      const near = ({ x, z }) => ['layout'].map(() => __game.props(x, z));
+      const report = { problems: [], closest: 99, longest: 0, jump: 0, hidden: 0, frames: 0 };
+      for (const points of [list, [...list].reverse()]) {
+        enter(points[0][0], points[0][1], points[0][2]);
+        const rescues = body.rescues;
+        for (let k = 0; k < 60; k++) beforeRender(1, 1 / 30);
+        const from = view.camera.position.clone();
+        for (const [x, z, inside] of points.slice(1)) {
+          let time = 0;
+          while (Math.hypot(x - body.position.x, z - body.position.z) > 0.35 && time < 12) {
+            const [dx, dz] = [x - body.position.x, z - body.position.z];
+            const length = Math.hypot(dx, dz);
+            // The camera trails behind, as it does when somebody plays.
+            const want = Math.atan2(-dx, -dz);
+            view.yaw += Math.atan2(Math.sin(want - view.yaw), Math.cos(want - view.yaw)) * 0.03;
+            from.copy(view.camera.position);
+            run(1 / 60, dx / length, dz / length);
+            beforeRender(1, 1 / 60);
+            time += 1 / 60;
+            report.frames++;
+            const problem = cameraProblem();
+            if (problem) report.problems.push(`${problem} at ${body.position.x.toFixed(1)}, ${body.position.z.toFixed(1)}`);
+            report.closest = Math.min(report.closest, view.shownDistance);
+            const jump = from.distanceTo(view.camera.position);
+            if (jump > report.jump) [report.jump, report.jumpAt] = [jump, `${body.position.x.toFixed(1)}, ${body.position.z.toFixed(1)}`];
+            if (!model.root.visible) report.hidden++;
+          }
+          if (time >= 12) return { stuck: `stuck at ${body.position.x.toFixed(1)}, ${body.position.y.toFixed(1)}, ${body.position.z.toFixed(1)} on the way to ${x}, ${z}; beside ${[...new Set(near(body.position))].join(', ')}` };
+          if (inside && !__game.terrain.hollowOf(body.position.x, body.position.z, body.position.y + 1)) return { stuck: `not inside at ${x}, ${z}` };
+        }
+        if (body.rescues !== rescues) return { stuck: 'was taken back' };
+      }
+      return report;
+    }, way);
+    assert.ok(!result.stuck, result.stuck);
+    assert.equal([...new Set(result.problems)].slice(0, 6).join('; '), '');
+    assert.ok(result.hidden < result.frames * 0.02, `Aeren was hidden in ${result.hidden} of ${result.frames} frames`);
+    assert.ok(result.jump < 1.5, `the camera jumped ${result.jump.toFixed(2)} units in one frame at ${result.jumpAt}`);
+    return `both ways; camera at least ${result.closest.toFixed(1)} away, at most ${result.jump.toFixed(2)} units of movement in a frame`;
+  });
+}
+
+await check('nobody gets out through the walls, and the camera stays inside, however one moves and looks', async () => {
+  const result = await page.evaluate(() => {
+    const { body, view, enter, run, terrain, cameraProblem, beforeRender, hollows } = __game;
+    let seed = 5;
+    const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const report = { problems: [], steps: 0, visited: {}, bad: 0 };
+    for (const hollow of hollows.HOLLOWS) {
+      const start = { cave: [-93, -91], cellar: [97, 13], falls: [60, -115], garden: [104, -20] }[hollow.name];
+      const cells = new Set();
+      for (let round = 0; round < 40; round++) {
+        enter(...start);
+        for (let leg = 0; leg < 12; leg++) {
+          const angle = random() * Math.PI * 2;
+          const turn = (random() - 0.5) * 0.09;
+          view.pitch = -0.3 + random() * 1.5;
+          view.zoom(0.5 + random() * 1.5);
+          if (random() < 0.3) body.requestJump();
+          for (let i = 0; i < 40; i++) {
+            view.yaw += turn;
+            const { rescues } = body;
+            run(1 / 60, Math.sin(angle), Math.cos(angle));
+            // As in the game: after a fall into deep water the camera comes along at once.
+            if (body.rescues !== rescues) view.snap(body.position);
+            beforeRender(1, 1 / 60);
+            report.steps++;
+            const { x, y, z } = body.position;
+            cells.add(`${Math.round(x)},${Math.round(z)}`);
+            const ground = terrain.heightAt(x, z, y + 0.3);
+            // Inside, the only way out is a mouth, where there is no roof.
+            if (y < ground - 0.3) report.problems.push(`Aeren in rock at ${x.toFixed(1)}, ${y.toFixed(1)}, ${z.toFixed(1)}`);
+            const { distance } = hollows.hollowAt(hollow, x, z);
+            if (terrain.hollowOf(x, z, y + 1) && distance > 0.9) report.problems.push(`Aeren up the wall at ${x.toFixed(1)}, ${z.toFixed(1)}`);
+            const problem = cameraProblem();
+            if (problem) {
+              report.bad++;
+              report.problems.push(`camera ${problem} at ${x.toFixed(1)}, ${z.toFixed(1)}`);
+            }
+          }
+        }
+      }
+      report.visited[hollow.name] = cells.size;
+    }
+    return report;
+  });
+  assert.equal(result.problems.length, 0, `${result.problems.length} problems: ${[...new Set(result.problems)].filter((_, i, all) => i % Math.ceil(all.length / 12) === 0).join("; ")}`);
+  return `${result.steps} steps, square units visited: ${Object.entries(result.visited).map(([name, count]) => `${name} ${count}`).join(', ')}`;
+});
+
+await check('walls, pillars and barrels stop Aeren from every side', async () => {
+  const result = await page.evaluate(() => {
+    const { enter, body, run, sitesPlan, terrain } = __game;
+    const report = { tries: 0, problems: [] };
+    for (const site of sitesPlan.SITES) {
+      for (const list of [site.above, site.below]) {
+        for (const [model, x, z, { solid, y, scale = 1 }] of list) {
+          if (!['wall', 'rock'].includes(solid) || (y ?? 0) > 6) continue;
+          const below = list === site.below;
+          for (let k = 0; k < 8; k++) {
+            const angle = (k / 8) * Math.PI * 2;
+            const [sx, sz] = [x + Math.sin(angle) * 2.6, z + Math.cos(angle) * 2.6];
+            // Only spots where somebody could stand.
+            if (below && !terrain.hollowOf(sx, sz, terrain.heightAt(sx, sz, -99))) continue;
+            enter(sx, sz, below);
+            run(0.3, 0, 0);
+            const wide = Math.hypot(body.position.x - x, body.position.z - z);
+            if (wide < 1.2) continue;
+            const length = wide;
+            report.tries++;
+            run(1.6, (x - body.position.x) / length, (z - body.position.z) / length);
+            const left = Math.hypot(body.position.x - x, body.position.z - z);
+            const low = model.startsWith('rock') || (Array.isArray(scale) && scale[1] < 0.6);
+            if (left < 0.3 && !low) report.problems.push(`${model} at ${x}, ${z} from ${Math.round(angle * 57)}`);
+          }
+        }
+      }
+    }
+    return report;
+  });
+  assert.deepEqual(result.problems.slice(0, 5), [], `${result.problems.length} of ${result.tries}`);
+  return `${result.tries} tries`;
+});
+
+await check('light, haze and camera change smoothly at every entrance', async () => {
+  const result = await page.evaluate(() => {
+    const { body, enter, run, beforeRender, scene, view } = __game;
+    const most = { light: 0, fog: 0, distance: 0 };
+    for (const [x, z, toX, toZ] of [[-87, -68, -88, -82], [103, 31, 103, 17], [50.4, -108, 50.8, -116], [104, -13, 104.2, -24]]) {
+      for (const [ax, az, bx, bz] of [[x, z, toX, toZ], [toX, toZ, x, z]]) {
+        enter(ax, az);
+        view.yaw = Math.atan2(ax - bx, az - bz);
+        for (let i = 0; i < 90; i++) beforeRender(1, 1 / 60);
+        const length = Math.hypot(bx - ax, bz - az);
+        for (let i = 0; i < (length / 4.6) * 60; i++) {
+          const before = [__game.indoors, scene.fog.far, view.distance];
+          run(1 / 60, (bx - ax) / length, (bz - az) / length);
+          beforeRender(1, 1 / 60);
+          most.light = Math.max(most.light, Math.abs(__game.indoors - before[0]));
+          most.fog = Math.max(most.fog, Math.abs(scene.fog.far - before[1]));
+          most.distance = Math.max(most.distance, Math.abs(view.distance - before[2]));
+        }
+      }
+    }
+    return most;
+  });
+  assert.ok(result.light < 0.05 && result.fog < 1 && result.distance < 0.1, JSON.stringify(result));
+  return `at most ${(result.light * 100).toFixed(1)}% of the change in one frame`;
+});
+
+await check('caves and ruins load and unload without gaps or leaks', async () => {
+  const result = await page.evaluate(() => {
+    const { body, stream, sites, renderer, scene, view, collision, beforeRender, enter } = __game;
+    const lap = [[20, 0], [70, 10], [95, 30], [104, -30], [60, -84], [50, -108], [0, -60], [-60, -40], [-88, -80], [-92, -92], [-60, 0], [0, 0]];
+    const report = { missing: 0, memory: [], slowest: 0 };
+    enter(0, 0);
+    sites.stats.slowest = 0;
+    for (let round = 0; round < 3; round++) {
+      for (let i = 1; i < lap.length; i++) {
+        const [[ax, az], [bx, bz]] = [lap[i - 1], lap[i]];
+        const steps = Math.ceil(Math.hypot(bx - ax, bz - az) / 0.3);
+        for (let k = 0; k < steps; k++) {
+          body.place(ax + ((bx - ax) * k) / steps, az + ((bz - az) * k) / steps);
+          beforeRender(1, 1 / 60);
+          if (!sites.isReady(body.position)) report.missing++;
+        }
+        renderer.render(scene, view.camera);
+      }
+      report.memory.push([renderer.info.memory.geometries, collision.size, sites.group.children.length].join('/'));
+    }
+    report.slowest = sites.stats.slowest;
+    report.stream = stream.size;
+    return report;
+  });
+  assert.equal(new Set(result.memory).size, 1, result.memory.join(' then '));
+  assert.ok(result.missing < 40, `collision was missing in ${result.missing} frames`);
+  return `3 laps, geometries/collision/meshes ${result.memory[0]} after each; longest piece of work ${result.slowest.toFixed(0)} ms`;
+});
+
+await check('the caves and ruins stay within the drawing budget', async () => {
+  await page.evaluate(() => {
+    const { body } = __game;
+    const place = body.place.bind(body);
+    // Every spot is tried on the floor of the hollow, and with everything built.
+    body.place = (x, z) => {
+      place(x, z);
+      body.position.y = __game.terrain.heightAt(x, z, -99);
+      body.previous.copy(body.position);
+      __game.sites.settle(body.position);
+    };
+  });
+  return checkBudget([[-87, -70], [-88, -82], [-93, -92], [-82, -96], [-75, -89], [76, 15], [86, 19], [95, 25], [98, 35], [103, 28], [103, 16], [94, 14], [98, 4], [104, -12], [104, -26], [108, -38], [97, -40], [47, -90], [50, -110], [60, -116]]);
 });
 
 section = 'end';

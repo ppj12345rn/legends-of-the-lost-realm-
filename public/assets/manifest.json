@@ -30,6 +30,16 @@
       "bytes": 588348,
       "hash": "8503c32b21"
     },
+    "ruins": {
+      "file": "environments/ruins/ruins.glb",
+      "bytes": 371884,
+      "hash": "5d0c72bbea"
+    },
+    "ruins-light": {
+      "file": "environments/ruins/ruins-light.glb",
+      "bytes": 170948,
+      "hash": "86664c5cf5"
+    },
     "forest-light": {
       "file": "environments/forest/forest-light.glb",
       "bytes": 274356,

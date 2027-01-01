@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 
+/** Thin haze in the caves. */
+const CAVE_FOG = { color: new THREE.Color('#3d4a56'), near: 7, far: 52 };
 const SKY_TOP = new THREE.Color('#5aa9dc');
 const HORIZON = new THREE.Color('#cfe6dc');
 const SUN_OFFSET = new THREE.Vector3(9, 16, 7);
@@ -10,7 +12,7 @@ const SUN_STEP = (SHADOW_REACH * 2) / 128;
 /** Sky, fog and sunlight. The shadow area follows the player. */
 export function createEnvironment(scene) {
   scene.background = HORIZON;
-  scene.fog = new THREE.Fog(HORIZON, 26, 66);
+  scene.fog = new THREE.Fog(HORIZON.clone(), 26, 66);
   const sky = createSky();
   scene.add(sky);
   scene.add(new THREE.HemisphereLight('#e6f4ff', '#7d8f52', 1.9));
@@ -21,6 +23,7 @@ export function createEnvironment(scene) {
   Object.assign(sun.shadow.camera, { left: -SHADOW_REACH, right: SHADOW_REACH, top: SHADOW_REACH, bottom: -SHADOW_REACH, near: 1, far: 50 });
   scene.add(sun, sun.target);
 
+  let view = 70;
   return {
     /** A size of 0 turns shadows off. */
     setShadowSize(size) {
@@ -31,8 +34,14 @@ export function createEnvironment(scene) {
       sun.shadow.map = null;
     },
     setView(distance) {
-      scene.fog.near = distance * 0.38;
-      scene.fog.far = distance - 4;
+      view = distance;
+      this.setIndoors(0);
+    },
+    /** 0 under the sky, 1 deep in a cave. */
+    setIndoors(share) {
+      scene.fog.color.copy(HORIZON).lerp(CAVE_FOG.color, share);
+      scene.fog.near = THREE.MathUtils.lerp(view * 0.38, CAVE_FOG.near, share);
+      scene.fog.far = THREE.MathUtils.lerp(view - 4, CAVE_FOG.far, share);
     },
     follow(position) {
       sky.position.copy(position);

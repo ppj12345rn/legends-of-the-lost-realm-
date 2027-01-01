@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Props } from './props.js';
+import { castLightShadow } from './props.js';
 import { CHUNK_SIZE, createGround } from './terrain.js';
 import { WORLD_HALF } from './world-map.js';
 
@@ -27,9 +27,9 @@ export class WorldStream {
   #grass = true;
   #checked = { x: Infinity, z: Infinity };
 
-  constructor(forest, lightForest, village, collision) {
+  constructor(props, village, collision) {
     this.group.name = 'World';
-    this.#props = new Props(forest, lightForest);
+    this.#props = props;
     this.#village = village;
     this.#collision = collision;
   }
@@ -107,12 +107,12 @@ export class WorldStream {
       const { standing, grass, solids } = this.#props.near(cx, cz);
       chunk.near = true;
       chunk.standing = this.#add(standing, this.#props.material);
-      if (chunk.standing) chunk.standing.castShadow = true;
+      if (chunk.standing) castLightShadow(chunk.standing);
       chunk.grass = this.#add(grass, this.#props.material);
       if (chunk.grass) chunk.grass.visible = this.#grass;
       const town = this.#village.near(cx, cz);
       chunk.town = this.#add(town.geometry, this.#village.material);
-      if (chunk.town) chunk.town.castShadow = true;
+      if (chunk.town) castLightShadow(chunk.town);
       for (const part of [chunk.far, chunk.farTown]) if (part) part.visible = false;
       this.#collision.add(key, [...solids, ...town.solids]);
     }

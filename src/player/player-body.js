@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { heightAt, normalAt, waterAt } from '../world/terrain.js';
+import { heightAt, hollowOf, normalAt, waterAt } from '../world/terrain.js';
 import { isLost, isSafeSpot, keepInside } from '../world/world-map.js';
 
 export const MOVE = {
@@ -100,6 +100,7 @@ export class PlayerBody {
     position.z += velocity.z * step;
     this.#collision.resolve(position, MOVE.radius, MAX_PUSH, this.previous);
     keepInside(position);
+    this.#stopAtRock();
     this.#fall(step);
 
     // Blocked movement should not keep its speed, or Aeren would run on the spot.
@@ -116,9 +117,9 @@ export class PlayerBody {
   #slide(step) {
     const { position, velocity } = this;
     this.#sliding = false;
-    const ground = heightAt(position.x, position.z);
+    const ground = heightAt(position.x, position.z, position.y);
     if (position.y > ground + 0.1) return;
-    const normal = normalAt(position.x, position.z, this.#normal);
+    const normal = normalAt(position.x, position.z, this.#normal, position.y);
     if (normal.y >= WALKABLE) return;
     // Jumping again and again must not climb a cliff.
     this.#sliding = true;
@@ -130,6 +131,15 @@ export class PlayerBody {
     const change = along < 0 ? wanted - along : Math.min(wanted - along, 30 * step);
     velocity.x += downX * change;
     velocity.z += downZ * change;
+  }
+
+  /** Above and below the mouth of a cave the rock is a sheer face, which cannot be walked onto. */
+  #stopAtRock() {
+    const { position, previous } = this;
+    if (heightAt(position.x, position.z, position.y) - position.y < 0.5) return;
+    if (!hollowOf(position.x, position.z, -99)) return;
+    position.x = previous.x;
+    position.z = previous.z;
   }
 
   #fall(step) {
@@ -151,7 +161,8 @@ export class PlayerBody {
       velocity.y = 0;
       this.airTime = 0;
     } else {
-      position.y = Math.max(position.y, ground);
+      // Rising can bring a ledge within reach of the feet.
+      position.y = Math.max(position.y, velocity.y > 0 ? this.#collision.groundAt(position.x, position.z, position.y) : ground);
       this.airTime += step;
     }
   }
@@ -160,7 +171,7 @@ export class PlayerBody {
   #recover() {
     const { position } = this;
     const valid = Number.isFinite(position.x + position.y + position.z);
-    if (valid && position.y > heightAt(position.x, position.z) - 2 && !isLost(position)) {
+    if (valid && position.y > heightAt(position.x, position.z, position.y) - 2 && !isLost(position)) {
       if (this.grounded && isSafeSpot(position.x, position.z)) this.#safe.copy(position);
       return;
     }

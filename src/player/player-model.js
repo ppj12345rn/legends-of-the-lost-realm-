@@ -15,6 +15,7 @@ const FOOT_LIFT = { Walking_A: 0.05 };
 export class PlayerModel {
   root = new THREE.Group();
   state = 'Idle_A';
+  #materials = [];
   #mixer;
   #actions = {};
   #weights = {};
@@ -31,6 +32,7 @@ export class PlayerModel {
       node.castShadow = true;
       node.frustumCulled = false;
       node.material = new THREE.MeshLambertMaterial({ map: node.material.map });
+      this.#materials.push(node.material);
     });
     this.root.add(model);
     this.#mixer = new THREE.AnimationMixer(model);
@@ -44,6 +46,11 @@ export class PlayerModel {
       this.#weights[clip.name] = clip.name === this.state ? 1 : 0;
     }
     this.#actions.Idle_A.play();
+  }
+
+  /** Colors the whole model, for the light in caves. */
+  setLight(color) {
+    for (const material of this.#materials) material.color.copy(color);
   }
 
   update(step, body) {

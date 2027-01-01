@@ -131,6 +131,13 @@ const VILLAGE = [
   'barrel', 'crate_A_big', 'crate_B_small', 'crate_open', 'sack', 'wheelbarrow', 'bucket_water', 'resource_lumber', 'pallet',
 ].map((name) => `hexagon/${name}`);
 
+/** Caves and ruins. Their texture is in the riverside kit too. */
+const RUINS = [
+  'wall', 'wall_broken', 'wall_sloped', 'wall_gated', 'rubble_large', 'rubble_half', 'pillar', 'column', 'barrier',
+  'floor_tile_large', 'floor_tile_large_rocks', 'floor_tile_small', 'floor_tile_small_broken_A', 'stairs_long_modular_center',
+  'torch_lit', 'torch_mounted', 'candle_triple', 'barrel_large', 'box_large', 'table_medium_broken', 'banner_patternA_green',
+].map((name) => `dungeon/${name}`);
+
 const buildForest = () => buildKit('Forest', FOREST.map((name) => `forest/models/${name}`));
 const buildRiverside = () => buildKit('Riverside', RIVERSIDE);
 
@@ -151,20 +158,27 @@ async function buildKit(title, names) {
   return finish(document);
 }
 
-async function buildVillage() {
-  const document = await io.readBinary(await buildKit('Village', VILLAGE));
+const buildVillage = () => buildPlainKit('Village', VILLAGE);
+const buildRuins = () => buildPlainKit('Ruins', RUINS);
+
+/** A kit whose texture is already part of another one. */
+async function buildPlainKit(title, names) {
+  const document = await io.readBinary(await buildKit(title, names));
   for (const texture of document.getRoot().listTextures()) texture.dispose();
   await document.transform(dedup(), prune({ keepLeaves: true, keepAttributes: true }), unpartition());
   return io.writeBinary(document);
 }
 
-async function buildLightVillage() {
+// The houses are simple already, and lose their white walls when they get simpler.
+const buildLightVillage = () => buildLightKit(buildVillage, /home/, 0.33);
+const buildLightRuins = () => buildLightKit(buildRuins, /^$/, 0.2);
+
+async function buildLightKit(build, keep, share) {
   await MeshoptSimplifier.ready;
-  const document = await io.readBinary(await buildVillage());
+  const document = await io.readBinary(await build());
   const meshes = document.getRoot().listMeshes();
   const primitives = meshes.flatMap((mesh) => mesh.listPrimitives());
-  // The houses are simple already, and lose their white walls when they get simpler.
-  const houses = new Set(meshes.filter((mesh) => /home/.test(mesh.getName())).flatMap((mesh) => mesh.listPrimitives()));
+  const houses = new Set(meshes.filter((mesh) => keep.test(mesh.getName())).flatMap((mesh) => mesh.listPrimitives()));
   // Every hard edge splits the surface. Without the normals, parts can be joined and simplified as a whole.
   for (const primitive of primitives) primitive.setAttribute('NORMAL', null);
   await document.transform(weld());
@@ -174,7 +188,7 @@ async function buildLightVillage() {
     // The texture is a palette, so keeping its coordinates keeps the colors.
     const colors = primitive.getAttribute('TEXCOORD_0').getArray();
     const [fewer] = MeshoptSimplifier.simplifyWithAttributes(
-      new Uint32Array(indices.getArray()), positions, 3, colors, 2, [4, 4], null, Math.ceil((indices.getCount() / 3) * (houses.has(primitive) ? 0.5 : 0.33)) * 3, 0.06, houses.has(primitive) ? ['Prune'] : ['Permissive', 'Prune'],
+      new Uint32Array(indices.getArray()), positions, 3, colors, 2, [4, 4], null, Math.ceil((indices.getCount() / 3) * (houses.has(primitive) ? 0.5 : share)) * 3, 0.06, houses.has(primitive) ? ['Prune'] : ['Permissive', 'Prune'],
     );
     indices.setArray(new Uint16Array(fewer));
   }
@@ -207,6 +221,8 @@ const builds = {
   riverside: ['environments/river/riverside.glb', buildRiverside],
   village: ['environments/village/village.glb', buildVillage],
   'village-light': ['environments/village/village-light.glb', buildLightVillage],
+  ruins: ['environments/ruins/ruins.glb', buildRuins],
+  'ruins-light': ['environments/ruins/ruins-light.glb', buildLightRuins],
   'forest-light': ['environments/forest/forest-light.glb', buildLightForest],
 };
 
