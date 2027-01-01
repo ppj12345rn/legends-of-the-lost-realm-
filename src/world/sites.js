@@ -171,12 +171,20 @@ export class Sites {
   // The builders pause after every model, so that the work spreads over several frames.
 
   *#buildFar({ above, below, hollow, meshes }) {
-    const [parts, lit] = [[], []];
+    const parts = [];
+    // What stands in the open part of a hollow comes first. The rest is only drawn while it can be seen.
+    const [open, deep] = [[], []];
     for (const item of above) yield parts.push(this.#place(item, this.#kits.light));
-    for (const item of below) yield lit.push(this.#light(this.#place(item, this.#kits.full, true), hollow, item[3].steps));
+    for (const item of below) {
+      const model = this.#light(this.#place(item, this.#kits.full, true), hollow, item[3].steps);
+      yield;
+      yield (isUnderRoof(model, hollow) ? deep : open).push(model);
+    }
     const far = this.#mesh(parts, this.#material);
     yield;
-    meshes.below = this.#inside(lit, hollow);
+    meshes.below = this.#mesh([...open, ...deep], this.#insideMaterial);
+    markGroups(meshes.below.geometry, [open, deep], [null, hollow]);
+    drawGroupsInView(meshes.below);
     meshes.far = far;
   }
 
@@ -200,16 +208,6 @@ export class Sites {
     const near = Boolean(meshes.full) && distance < NEAR + (meshes.full.visible ? SLACK : 0);
     if (meshes.full) meshes.full.visible = near;
     if (meshes.far) meshes.far.visible = !near;
-  }
-
-  /** What stands in the open part of a hollow comes first. The rest is only drawn while it can be seen. */
-  #inside(parts, hollow) {
-    const [open, deep] = [[], []];
-    for (const part of parts) (isUnderRoof(part, hollow) ? deep : open).push(part);
-    const mesh = this.#mesh([...open, ...deep], this.#insideMaterial);
-    markGroups(mesh.geometry, [open, deep], [null, hollow]);
-    drawGroupsInView(mesh);
-    return mesh;
   }
 
   #mesh(parts, material, light = null) {
