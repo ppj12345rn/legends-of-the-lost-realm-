@@ -332,7 +332,7 @@ await check('20 minutes of random running and jumping never breaks collision', a
           // Stepping off a ledge eases Aeren out over a few steps. Staying inside longer is a failure.
           const inside = Math.hypot(before.x - x, before.z - z) > 0.02;
           stuck = body.grounded && inside ? stuck + 1 : 0;
-          worst.inside = Math.max(worst.inside, stuck);
+          if (stuck > worst.inside) [worst.inside, worst.insideAt] = [stuck, `${x.toFixed(1)}, ${y.toFixed(1)}, ${z.toFixed(1)}`];
           if (body.rescues === rescues) worst.leap = Math.max(worst.leap, Math.hypot(x - body.previous.x, z - body.previous.z));
           rescues = body.rescues;
         });
@@ -341,7 +341,7 @@ await check('20 minutes of random running and jumping never breaks collision', a
     return worst;
   });
   assert.ok(result.under < 0.01, `sank ${result.under.toFixed(2)} at ${result.underAt}`);
-  assert.ok(result.inside <= 6, `inside an obstacle for ${result.inside} steps`);
+  assert.ok(result.inside <= 6, `inside an obstacle for ${result.inside} steps at ${result.insideAt}`);
   assert.ok(result.leap < 0.25, JSON.stringify(result));
   return `longest overlap ${result.inside} steps of 1/60 s`;
 });
@@ -883,7 +883,7 @@ await check('ten minutes of random running in the village never ends inside a wa
           const pushed = { x: position.x, y: position.y, z: position.z };
           collision.resolve(pushed, 0.38);
           stuck = body.grounded && Math.hypot(pushed.x - position.x, pushed.z - position.z) > 0.02 ? stuck + 1 : 0;
-          worst.inside = Math.max(worst.inside, stuck);
+          if (stuck > worst.inside) [worst.inside, worst.insideAt] = [stuck, `${body.position.x.toFixed(1)}, ${body.position.z.toFixed(1)}`];
         });
       }
     }

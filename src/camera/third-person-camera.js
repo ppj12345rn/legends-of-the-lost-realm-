@@ -80,12 +80,15 @@ export class ThirdPersonCamera {
     const flat = Math.cos(this.pitch);
     const direction = this.#direction.set(Math.sin(this.yaw) * flat, Math.sin(this.pitch), Math.cos(this.yaw) * flat);
     const free = this.#freeDistance(target, direction, this.distance);
-    // Moves in at once, so nothing blocks the view, and eases back out.
-    this.#shownDistance = free < this.#shownDistance ? free : THREE.MathUtils.damp(this.#shownDistance, free, 5, elapsed);
+    // Under the sky it moves in at once, so nothing blocks the view. In caves that would jolt, so it glides in quickly.
+    const rate = free < this.#shownDistance ? THREE.MathUtils.lerp(90, 20, this.indoors) : 5;
+    this.#shownDistance = THREE.MathUtils.damp(this.#shownDistance, free, rate, elapsed);
+    // Loose things may cross the view for a moment in caves, but solid rock never does.
+    if (this.#shownDistance > free) this.#shownDistance = this.indoors ? Math.min(this.#shownDistance, this.#freeDistance(target, direction, this.distance, true)) : free;
 
     const { camera } = this;
     camera.position.copy(target).addScaledVector(direction, this.#shownDistance);
-    if (ceilingOver(target.x, target.z, target.y) < Infinity) {
+    if (this.indoors || ceilingOver(target.x, target.z, target.y) < Infinity) {
       // In a tight corner even the shortest distance can end in the rock.
       while (this.#shownDistance > 0.05 && touchesRock(camera.position)) {
         this.#shownDistance *= 0.7;
@@ -105,7 +108,7 @@ export class ThirdPersonCamera {
   }
 
   /** Checks the middle and the sides of the view. */
-  #freeDistance(target, direction, distance) {
+  #freeDistance(target, direction, distance, rockOnly = false) {
     let free = 1;
     const reach = distance + WALL_GAP;
     const sideX = Math.cos(this.yaw) * 0.25;
@@ -113,7 +116,7 @@ export class ThirdPersonCamera {
     for (const side of [0, -1, 1]) {
       this.#from.set(target.x + sideX * side, target.y, target.z + sideZ * side);
       this.#to.copy(this.#from).addScaledVector(direction, reach);
-      free = Math.min(free, this.#collision.clearFraction(this.#from, this.#to));
+      free = Math.min(free, this.#collision.clearFraction(this.#from, this.#to, rockOnly));
     }
     return Math.max(Math.min(free * reach - WALL_GAP, distance), 0.4);
   }

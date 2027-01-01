@@ -156,14 +156,14 @@ export class Collision {
     return top > -Infinity && top <= position.y + STEP_UP;
   }
 
-  /** Fraction (0 to 1) of the segment that is free of trees, rocks and ground. */
-  clearFraction(from, to) {
+  /** Fraction (0 to 1) of the segment that is free of trees, rocks and ground, or only of the ground and the rock of caves. */
+  clearFraction(from, to, rockOnly = false) {
     const dx = to.x - from.x;
     const dy = to.y - from.y;
     const dz = to.z - from.z;
     let nearest = 1;
     const box = [Math.min(from.x, to.x), Math.min(from.z, to.z), Math.max(from.x, to.x), Math.max(from.z, to.z)];
-    for (const { bounds, triangles } of this.#near(...box)) {
+    for (const { bounds, triangles } of rockOnly ? [] : this.#near(...box)) {
       if (Math.max(from.y, to.y) < bounds.minY || Math.min(from.y, to.y) > bounds.maxY) continue;
       if (box[0] > bounds.maxX || box[2] < bounds.minX || box[1] > bounds.maxZ || box[3] < bounds.minZ) continue;
       for (let i = 0; i < triangles.length; i += 9) {

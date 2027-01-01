@@ -58,7 +58,7 @@ const CELLAR_ROOM = [
   low(100.5, 19.6, SIDE, 0.72), low(105.5, 19.6, SIDE, 0.72),
   ...[91, 95, 99, 103].map((x) => low(x, 10)), ...[91, 95, 99].map((x) => low(x, 18)),
   ...[12, 16].flatMap((z) => [low(89, z, SIDE), low(105, z, SIDE)]),
-  ['stairs_long_modular_center', 103, 32, { y: 0.06, turn: Math.PI, scale: [2, 1, 1], steps: true }], ['stairs_long_modular_center', 103, 24, { y: -3.94, turn: Math.PI, scale: [2, 1, 1], steps: true }],
+  ['stairs_long_modular_center', 103, 32, { y: 0.16, turn: Math.PI, scale: [2, 1, 1], steps: true }], ['stairs_long_modular_center', 103, 24, { y: -3.84, turn: Math.PI, scale: [2, 1, 1], steps: true }],
   ...[91, 95, 99, 103].flatMap((x) => [12, 16].map((z) => ['floor_tile_large', x, z, { y: CELLAR + 0.02 }])),
   ['torch_mounted', 92.2, 10.5, { y: CELLAR + 2.3 }], ['torch_mounted', 99.5, 10.5, { y: CELLAR + 2.3 }], ['torch_mounted', 95, 17.5, { y: CELLAR + 2.3, turn: Math.PI }],
   ['banner_patternA_green', 95.8, 10.1, { y: CELLAR + 0.5 }],
@@ -121,7 +121,7 @@ export const SCREENS = [
 
 /** Rocks and bushes around the entrances: [model, kind, x, z, turn, scale]. */
 export const SITE_PLANTS = [
-  ['Rock_3_R', 'rock', -91.9, -74.6, 0.5, 1.2], ['Rock_1_K', 'rock', -82, -74.4, 2, 1.1], ['Rock_3_N', 'rock', -92.6, -71, 1, 0.9], ['Rock_2_D', 'rock', -82.3, -71.4, 1, 1.3],
+  ['Rock_3_R', 'rock', -91.9, -74.6, 0.5, 1.2], ['Rock_1_K', 'rock', -82, -74.4, 2, 1.1], ['Rock_3_N', 'rock', -92.6, -71, 1, 0.9],
   ['Bush_2_C', 'bush', -93.3, -72.6, 0, 1.2], ['Bush_1_D', 'bush', -81.3, -72.6, 1, 1.2], ['Bush_3_A', 'bush', -81.6, -69.6, 2, 1],
   ['Tree_2_A', 'tree', -96, -70.5, 0, 1.2], ['Tree_4_A', 'tree', -78, -71, 2, 1.2],
   ['Rock_3_Q', 'rock', 46.1, -106.5, 2, 0.9], ['Rock_1_J', 'rock', 54.8, -107.6, 1, 0.7], ['Tree_1_A', 'tree', 44.6, -99, 2, 1.25], ['Bush_2_C', 'bush', 46, -109.3, 1, 1.1], ['Tree_2_B', 'tree', 44.4, -104.4, 1, 1.1],

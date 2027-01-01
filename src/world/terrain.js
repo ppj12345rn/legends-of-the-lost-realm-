@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { noise } from './random.js';
 import { brightnessAt, daylightOn, insideNormal, lightAt } from './cave-light.js';
-import { HOLLOWS, WALL, depthInside, hollowAt, roofOver } from './hollows.js';
+import { HOLLOWS, WALL, depthInside, hollowAt, roofOver, within } from './hollows.js';
 import { SQUARE } from './village-plan.js';
 import {
   CAVE_HILL, CLEARING_RADIUS, GARDEN_RING, PLACES, POND, POOL, VIEWPOINT, WORLD_HALF,
@@ -185,6 +185,7 @@ const COLORS = {
   rock: new THREE.Color('#7c8077'),
   darkRock: new THREE.Color('#5d6460'),
   paving: new THREE.Color('#a99d8b'),
+  steps: new THREE.Color('#5f686c'),
   gravel: new THREE.Color('#a39c80'),
 };
 
@@ -245,6 +246,8 @@ export function createGround(cx, cz) {
       const y = floors[cellAt(x, z)];
       slopeOf(onFloors, x, z, normal);
       paint(x, z, normal, color, y);
+      // Under the stairs there is stone, not grass.
+      if (isCutAway(x, z) && BUILT.some(({ bounds }) => within(bounds, x, z))) color.copy(COLORS.steps);
       const hollow = hollowBeside(x, z);
       if (hollow && isCutAway(x, z)) {
         const share = smoothstep(-0.5, 2.5, depthInside(hollow, x, z));
@@ -271,6 +274,8 @@ export function createGround(cx, cz) {
 }
 
 const shade = new THREE.Color();
+/** Hollows made by people have smooth walls. */
+const BUILT = HOLLOWS.filter(({ rough }) => rough === 0);
 const cellAt = (x, z) => (z + WORLD_HALF) * ROW + x + WORLD_HALF;
 
 /** The hollow whose roof touches this grid point, or null. */
