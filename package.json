@@ -7,6 +7,7 @@
     "dev": "vite --host",
     "assets": "node tools/build-assets.mjs",
     "build": "vite build",
+    "build:claude": "node tools/build-claude.mjs",
     "preview": "vite preview --host",
     "test": "node --test tests/*.test.mjs",
     "smoke": "node tests/smoke.mjs"

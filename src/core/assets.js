@@ -9,7 +9,7 @@ export class Assets {
   #cache = new Map();
 
   async load(names, onProgress = () => {}) {
-    this.#manifest ??= await fetchManifest();
+    this.#manifest ??= await fetchJson(`${ROOT}manifest.json`, { cache: 'no-cache' });
     const total = names.reduce((sum, name) => sum + this.#entry(name).bytes, 0);
     let done = 0;
     return Promise.all(
@@ -31,8 +31,10 @@ export class Assets {
   #loadOne(name) {
     let pending = this.#cache.get(name);
     if (!pending) {
-      const { file, hash } = this.#entry(name);
-      pending = this.#loader.loadAsync(`${ROOT}${file}?v=${hash}`).catch((cause) => {
+      const { file, hash, encoding } = this.#entry(name);
+      const url = `${ROOT}${file}?v=${hash}`;
+      const request = encoding === 'base64' ? this.#loadBase64(url) : this.#loader.loadAsync(url);
+      pending = request.catch((cause) => {
         this.#cache.delete(name);
         throw new Error(`Could not load ${file}`, { cause });
       });
@@ -40,10 +42,17 @@ export class Assets {
     }
     return pending;
   }
+
+  /** The Claude page cannot serve GLB files, so its build stores them as text. */
+  async #loadBase64(url) {
+    const { data } = await fetchJson(url);
+    const bytes = Uint8Array.from(atob(data), (character) => character.charCodeAt(0));
+    return this.#loader.parseAsync(bytes.buffer, '');
+  }
 }
 
-async function fetchManifest() {
-  const response = await fetch(`${ROOT}manifest.json`, { cache: 'no-cache' });
-  if (!response.ok) throw new Error(`Could not load the asset list (${response.status})`);
+async function fetchJson(url, options) {
+  const response = await fetch(url, options);
+  if (!response.ok) throw new Error(`${url} answered ${response.status}`);
   return response.json();
 }

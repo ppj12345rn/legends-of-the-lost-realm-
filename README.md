@@ -17,6 +17,7 @@ npm run dev
 | --- | --- |
 | `npm run dev` | Runs the game locally |
 | `npm run build` | Makes the production build in `dist` |
+| `npm run build:claude` | Makes the version played inside Claude, in `dist-claude` |
 | `npm test` | Checks the original and optimized assets |
 | `npm run smoke` | Opens the production build in Chrome at iPhone size |
 | `npm run assets` | Rebuilds `public/assets` from `assets-source` |
