@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CHUNK_SIZE, heightAt } from './terrain.js';
 import { withShadow } from './props.js';
 import { join } from './work.js';
@@ -40,7 +39,7 @@ export class Village {
     const solids = [];
     const [parts, light] = [[], []];
     for (const item of this.#itemsIn(cx, cz)) {
-      const geometry = this.#place(this.#full, item);
+      const geometry = yield* this.#place(this.#full, item);
       // Nobody should hop into the well, so it is solid all the way up.
       if (item.model === 'building_well_blue') solids.push({ kind: 'tree', geometry });
       else if (item.size) solids.push(...(STEPS[item.model] ? yield* this.#withRamp(item) : [{ kind: 'building', geometry }]));
@@ -48,7 +47,7 @@ export class Village {
       else if (item.solid) solids.push({ kind: 'rock', geometry });
       parts.push(geometry);
       yield;
-      light.push(this.#place(this.#light, item));
+      light.push(yield* this.#place(this.#light, item));
       yield;
     }
     return { geometry: yield* withShadow(parts, light), solids };
@@ -58,7 +57,7 @@ export class Village {
     const parts = [];
     for (const item of this.#itemsIn(cx, cz)) {
       if (!isSeenFromAfar(item)) continue;
-      parts.push(this.#place(this.#light, item));
+      parts.push(yield* this.#place(this.#light, item));
       yield;
     }
     return parts.length ? yield* join(parts) : null;
@@ -74,9 +73,18 @@ export class Village {
     return this.#chunks.get(`${cx},${cz}`) ?? [];
   }
 
-  #place(models, item) {
-    const names = item.model === MILL ? [MILL, MILL_TOP] : [item.model];
-    const geometry = names.length > 1 ? mergeGeometries(names.map((name) => models.geometry(name))) : models.geometry(item.model);
+  /** A model where it stands. The windmill is by far the largest one, in two parts, so each part is a step of its own. */
+  *#place(models, item) {
+    let geometry = models.geometry(item.model);
+    if (item.model === MILL) {
+      yield;
+      const top = models.geometry(MILL_TOP);
+      yield;
+      geometry = yield* join([geometry, top]);
+      // It is about to move, so this would be worked out again.
+      geometry.boundingSphere = null;
+      yield;
+    }
     // These two are made for the edge and the base of a hexagon tile.
     if (item.model === 'fence_wood_straight') geometry.translate(1, 0.05, 0);
     if (item.model === 'building_grain') geometry.translate(0, -0.14, 0);
