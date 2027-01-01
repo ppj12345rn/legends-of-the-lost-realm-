@@ -9,6 +9,11 @@ export function hideLoading() {
   byId('loading').hidden = true;
 }
 
+export function showNotice(text) {
+  byId('notice').textContent = text;
+  byId('notice').hidden = !text;
+}
+
 export function showError(error) {
   console.error(error);
   hideLoading();

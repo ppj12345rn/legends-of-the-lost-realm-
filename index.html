@@ -10,12 +10,41 @@
     <meta name="theme-color" content="#16302b" />
     <link rel="icon" href="data:," />
     <title>Legends of the Lost Realm</title>
-    <meta name="claude:search" content="A 3D fantasy adventure game in development. This version is a setup test: a young adventurer in a blue scarf stands among stylized trees, rocks and grass while the camera circles. It shows the frame rate. There are no controls yet." />
+    <meta name="claude:search" content="A 3D fantasy adventure game in development. A young adventurer in a blue scarf explores a colorful forest clearing with hills, a dirt path, trees and rocks. Move with the joystick on the left, drag the right side to turn the camera, pinch to zoom, and tap the button to jump." />
     <link rel="stylesheet" href="/src/ui/style.css" />
   </head>
   <body>
     <canvas id="game" aria-label="Game view"></canvas>
+    <div id="touch" hidden>
+      <div id="stick"><div id="stick-knob"></div></div>
+    </div>
+    <button id="jump" type="button" aria-label="Jump" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 4.5 12H9v7h6v-7h4.5z" /></svg>
+    </button>
     <div id="status" hidden></div>
+    <button id="settings-open" type="button" aria-label="Settings" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9" /><circle cx="15" cy="7" r="2.2" /><circle cx="9" cy="17" r="2.2" /></svg>
+    </button>
+    <div id="notice" role="status" hidden></div>
+    <div id="settings" role="dialog" aria-label="Settings" hidden>
+      <div class="panel">
+        <h2>Settings</h2>
+        <label for="sensitivity">Camera sensitivity <span id="sensitivity-value"></span></label>
+        <input id="sensitivity" type="range" min="40" max="200" step="10" value="100" />
+        <p>Graphics</p>
+        <div class="levels">
+          <button type="button" data-quality="low">Low</button>
+          <button type="button" data-quality="medium">Medium</button>
+          <button type="button" data-quality="high">High</button>
+        </div>
+        <button id="settings-close" type="button">Done</button>
+      </div>
+    </div>
+    <div id="rotate" hidden>
+      <h1>Turn your phone sideways</h1>
+      <p>The game is made for landscape.</p>
+      <button id="rotate-skip" type="button">Play upright anyway</button>
+    </div>
     <div id="loading" role="status">
       <h1>Legends of the Lost Realm</h1>
       <div class="bar"><div id="loading-fill"></div></div>

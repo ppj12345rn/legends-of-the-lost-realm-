@@ -30,7 +30,66 @@ body {
   touch-action: none;
 }
 
+#touch {
+  position: fixed;
+  inset: 0;
+  touch-action: none;
+}
+
+#stick {
+  position: absolute;
+  left: calc(max(20px, env(safe-area-inset-left)) + 76px);
+  top: calc(100% - max(20px, env(safe-area-inset-bottom)) - 76px);
+  width: 112px;
+  height: 112px;
+  margin: -56px 0 0 -56px;
+  box-sizing: border-box;
+  border: 2px solid rgb(255 255 255 / 45%);
+  border-radius: 50%;
+  background: rgb(12 29 26 / 22%);
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+#stick.active {
+  opacity: 1;
+}
+
+#stick-knob {
+  position: absolute;
+  inset: 26px;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 78%);
+}
+
+#jump {
+  position: fixed;
+  right: max(24px, env(safe-area-inset-right));
+  bottom: max(24px, env(safe-area-inset-bottom));
+  width: 84px;
+  height: 84px;
+  padding: 0;
+  border: 2px solid rgb(255 255 255 / 60%);
+  border-radius: 50%;
+  background: rgb(12 29 26 / 38%);
+  touch-action: none;
+}
+
+#jump svg {
+  width: 44px;
+  fill: #fff;
+  pointer-events: none;
+  display: block;
+  margin: auto;
+}
+
+#jump.pressed {
+  background: rgb(127 216 164 / 75%);
+  transform: scale(0.94);
+}
+
 #loading,
+#rotate,
 #error {
   position: fixed;
   inset: 0;
@@ -46,12 +105,14 @@ body {
 }
 
 #loading h1,
+#rotate h1,
 #error h1 {
   margin: 0;
   font-size: clamp(20px, 5vmin, 34px);
 }
 
 #loading p,
+#rotate p,
 #error p {
   margin: 0;
   max-width: 46ch;
@@ -73,6 +134,7 @@ body {
   transform-origin: left;
 }
 
+#rotate button,
 #error button {
   min-width: 120px;
   min-height: 48px;
@@ -88,10 +150,103 @@ body {
   position: fixed;
   top: max(12px, env(safe-area-inset-top));
   left: max(16px, env(safe-area-inset-left));
-  padding: 8px 12px;
-  border-radius: 10px;
-  font: 12px/1.5 ui-monospace, Menlo, monospace;
+  padding: 3px 8px;
+  border-radius: 7px;
+  font: 11px/1.5 ui-monospace, Menlo, monospace;
   white-space: pre;
-  background: rgb(12 29 26 / 72%);
+  background: rgb(12 29 26 / 55%);
   pointer-events: none;
+}
+
+#settings-open {
+  position: fixed;
+  top: max(10px, env(safe-area-inset-top));
+  right: max(16px, env(safe-area-inset-right));
+  width: 48px;
+  height: 48px;
+  padding: 11px;
+  border: 0;
+  border-radius: 14px;
+  background: rgb(12 29 26 / 50%);
+}
+
+#settings-open svg {
+  display: block;
+  fill: none;
+  stroke: #fff;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+#notice {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  padding: 12px 20px;
+  border-radius: 12px;
+  background: rgb(12 29 26 / 85%);
+}
+
+#settings {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow: auto;
+  background: rgb(8 20 18 / 35%);
+}
+
+#settings .panel {
+  display: grid;
+  gap: 10px;
+  width: min(340px, 86vw);
+  padding: 16px 20px;
+  box-sizing: border-box;
+  border-radius: 18px;
+  background: rgb(18 42 37 / 94%);
+}
+
+#settings h2,
+#settings p {
+  margin: 0;
+  font-size: 16px;
+}
+
+#settings h2 {
+  font-size: 20px;
+}
+
+#settings label {
+  display: flex;
+  justify-content: space-between;
+}
+
+#sensitivity {
+  width: 100%;
+  height: 32px;
+  margin: 0;
+  accent-color: #7fd8a4;
+}
+
+#settings .levels {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+#settings button {
+  min-height: 44px;
+  border: 0;
+  border-radius: 12px;
+  font: inherit;
+  font-weight: 600;
+  color: #f4f1e4;
+  background: rgb(255 255 255 / 12%);
+}
+
+#settings button[aria-pressed='true'],
+#settings-close {
+  color: #12302a !important;
+  background: #7fd8a4 !important;
 }

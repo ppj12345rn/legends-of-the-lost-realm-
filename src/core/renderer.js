@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 
-const MAX_PIXEL_RATIO = 1.5;
-
 /** Creates the WebGL renderer and keeps it matched to the visible screen. */
 export function createRenderer(canvas) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  renderer.shadowMap.enabled = true;
   const listeners = new Set();
   let width = 0;
   let height = 0;
+  let maxPixelRatio = 1;
 
   function resize() {
     const nextWidth = canvas.clientWidth;
@@ -15,7 +15,7 @@ export function createRenderer(canvas) {
     if (!nextWidth || !nextHeight || (nextWidth === width && nextHeight === height)) return;
     width = nextWidth;
     height = nextHeight;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxPixelRatio));
     renderer.setSize(width, height, false);
     for (const listener of listeners) listener(width, height);
   }
@@ -26,6 +26,11 @@ export function createRenderer(canvas) {
 
   return {
     renderer,
+    setMaxPixelRatio(ratio) {
+      maxPixelRatio = ratio;
+      width = 0;
+      resize();
+    },
     onResize(listener) {
       listeners.add(listener);
       if (width) listener(width, height);

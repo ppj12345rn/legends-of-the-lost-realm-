@@ -30,6 +30,9 @@ try {
   await page.waitForTimeout(800);
   const size = await page.evaluate(() => { const c = document.getElementById('game'); return [c.width / c.height, innerWidth / innerHeight]; });
   assert.ok(Math.abs(size[0] - size[1]) < 0.01, `canvas ${size[0]} does not match screen ${size[1]}`);
+  assert.ok(await page.locator('#rotate').isVisible(), 'no rotate notice');
+  await page.locator('#rotate-skip').tap();
+  assert.ok(await page.locator('#rotate').isHidden());
   assert.deepEqual(problems, []);
 
   // A missing model must show the error screen, not a blank page.

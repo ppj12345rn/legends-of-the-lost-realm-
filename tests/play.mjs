@@ -1,0 +1,473 @@
+// Plays the production build in Chrome at iPhone size with real multi-touch input.
+// Run "npm run build" first. Pictures go to test-output.
+// "touch" or "world" as an argument runs only that half, so both can run at the same time.
+import assert from 'node:assert/strict';
+import { mkdir } from 'node:fs/promises';
+import { chromium } from 'playwright-core';
+import { preview } from 'vite';
+
+const OUTPUT = 'test-output';
+const part = process.argv[2] ?? 'all';
+const server = await preview({ preview: { port: part === 'world' ? 4192 : 4182 } });
+const browser = await chromium.launch({
+  executablePath: process.env.CHROME_PATH ?? '/usr/bin/google-chrome',
+  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--no-sandbox'],
+});
+const page = await browser.newPage({ viewport: { width: 750, height: 324 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
+const touch = await page.context().newCDPSession(page);
+const problems = [];
+page.on('console', (message) => message.type() === 'error' && problems.push(message.text()));
+page.on('pageerror', (error) => problems.push(error.message));
+
+let failed = 0;
+let section = 'touch';
+async function check(name, run) {
+  if (part !== 'all' && part !== section && section !== 'end') return;
+  try {
+    const detail = await run();
+    console.log(`PASS  ${name}${detail ? `  (${detail})` : ''}`);
+  } catch (error) {
+    failed++;
+    console.log(`FAIL  ${name}  ${error.message.split('\n').slice(0, 4).join(' ')}`);
+  }
+}
+
+/** Fingers as { id: [x, y] }. Sends the change from the previous set, like a phone does. */
+const touches = (type, fingers) =>
+  touch.send('Input.dispatchTouchEvent', { type, touchPoints: Object.entries(fingers).map(([id, [x, y]]) => ({ id: Number(id), x, y })) });
+const wait = (ms) => page.waitForTimeout(ms);
+const read = () =>
+  page.evaluate(() => {
+    const { body, model, view, controls } = __game;
+    return { x: body.position.x, y: body.position.y, z: body.position.z, speed: body.speed, jumps: body.jumps, grounded: body.grounded, state: model.state, yaw: view.yaw, pitch: view.pitch, distance: view.distance, move: { ...controls.move } };
+  });
+const reset = (x = 0, z = 0) => page.evaluate(([px, pz]) => { __game.controls.releaseAll(); __game.body.place(px, pz); }, [x, z]);
+
+await mkdir(OUTPUT, { recursive: true });
+await page.goto(`${server.resolvedUrls.local[0]}#test`);
+await page.waitForFunction(() => globalThis.__game, null, { timeout: 40_000 });
+await wait(500);
+
+const STICK = [110, 220];
+const JUMP = await page.locator('#jump').evaluate((button) => {
+  const box = button.getBoundingClientRect();
+  return [box.x + box.width / 2, box.y + box.height / 2];
+});
+
+await check('a light push walks', async () => {
+  await reset();
+  await touches('touchStart', { 1: STICK });
+  await touches('touchMove', { 1: [STICK[0], STICK[1] - 30] });
+  await wait(900);
+  const state = await read();
+  await touches('touchEnd', {});
+  assert.equal(state.state, 'Walking_A');
+  assert.ok(state.speed > 0.8 && state.speed < 1.8, `speed ${state.speed}`);
+  return `${state.speed.toFixed(2)} units per second`;
+});
+
+await check('a full push runs, away from the camera', async () => {
+  await reset();
+  await touches('touchStart', { 1: STICK });
+  await touches('touchMove', { 1: [STICK[0], STICK[1] - 70] });
+  await wait(900);
+  const state = await read();
+  await page.screenshot({ path: `${OUTPUT}/running.png` });
+  await touches('touchEnd', {});
+  assert.equal(state.state, 'Running_A');
+  assert.ok(Math.abs(state.speed - 4.6) < 0.1, `speed ${state.speed}`);
+  assert.ok(state.z > 1 && Math.abs(state.x) < 0.3, `moved to ${state.x}, ${state.z}`);
+  await wait(500);
+  assert.equal((await read()).state, 'Idle_A');
+});
+
+await check('dragging the right side turns the camera only', async () => {
+  await reset();
+  const before = await read();
+  await touches('touchStart', { 1: [480, 120] });
+  await touches('touchMove', { 1: [560, 150] });
+  const after = await read();
+  await touches('touchEnd', {});
+  assert.ok(Math.abs(after.yaw - before.yaw) > 0.3 && after.pitch > before.pitch);
+  assert.equal(after.speed, 0);
+});
+
+await check('the camera turns a full circle', async () => {
+  const start = (await read()).yaw;
+  for (let i = 0; i < 4; i++) {
+    await touches('touchStart', { 1: [400, 100] });
+    await touches('touchMove', { 1: [680, 100] });
+    await touches('touchEnd', {});
+  }
+  assert.ok(Math.abs((await read()).yaw - start) > Math.PI * 2);
+});
+
+await check('pinching zooms in and out', async () => {
+  await touches('touchStart', { 1: [500, 120] });
+  await touches('touchStart', { 1: [500, 120], 2: [560, 120] });
+  await touches('touchMove', { 1: [440, 120], 2: [640, 120] });
+  await touches('touchEnd', {});
+  await wait(600);
+  const near = (await read()).distance;
+  await touches('touchStart', { 1: [400, 120] });
+  await touches('touchStart', { 1: [400, 120], 2: [660, 120] });
+  await touches('touchMove', { 1: [500, 120], 2: [540, 120] });
+  await touches('touchEnd', {});
+  await wait(900);
+  const far = (await read()).distance;
+  assert.ok(near < 3.2 && far > 8, `${near} to ${far}`);
+  return `${near.toFixed(1)} to ${far.toFixed(1)} units`;
+});
+
+await check('lifting one pinch finger does not jolt the camera', async () => {
+  await touches('touchStart', { 1: [420, 120] });
+  await touches('touchStart', { 1: [420, 120], 2: [600, 120] });
+  await touches('touchMove', { 1: [430, 125], 2: [590, 120] });
+  await wait(150);
+  const before = (await read()).yaw;
+  // Lifts only the first finger.
+  await touches('touchEnd', { 1: [430, 125] });
+  await touches('touchMove', { 2: [592, 120] });
+  await wait(150);
+  const after = (await read()).yaw;
+  await touches('touchEnd', {});
+  assert.ok(Math.abs(after - before) < 0.03, `turned ${after - before}`);
+  assert.notEqual(after, before);
+});
+
+await check('joystick, camera and Jump work at the same time', async () => {
+  await reset();
+  const before = await read();
+  await touches('touchStart', { 1: STICK });
+  await touches('touchMove', { 1: [STICK[0], STICK[1] - 70] });
+  await touches('touchStart', { 1: [STICK[0], STICK[1] - 70], 2: [450, 100] });
+  await touches('touchMove', { 1: [STICK[0], STICK[1] - 70], 2: [500, 100] });
+  await touches('touchStart', { 1: [STICK[0], STICK[1] - 70], 2: [500, 100], 3: JUMP });
+  await wait(180);
+  const during = await read();
+  await touches('touchEnd', {});
+  assert.equal(during.jumps, before.jumps + 1);
+  assert.ok(!during.grounded && during.speed > 2 && during.yaw !== before.yaw);
+  assert.equal(during.distance.toFixed(2), before.distance.toFixed(2), 'the joystick finger counted as a pinch');
+});
+
+await check('the joystick keeps working when the thumb slides to the right side', async () => {
+  await reset();
+  const { yaw } = await read();
+  await touches('touchStart', { 1: STICK });
+  await touches('touchMove', { 1: [520, 220] });
+  await wait(400);
+  const state = await read();
+  await touches('touchEnd', {});
+  assert.ok(state.speed > 3 && state.yaw === yaw);
+});
+
+await check('a cancelled touch stops Aeren', async () => {
+  await reset();
+  await touches('touchStart', { 1: STICK });
+  await touches('touchMove', { 1: [STICK[0], STICK[1] - 70] });
+  await wait(400);
+  await touches('touchCancel', {});
+  await wait(500);
+  const state = await read();
+  assert.deepEqual([state.speed, state.move.right, state.move.forward], [0, 0, 0]);
+});
+
+await check('leaving the page releases every input', async () => {
+  await touches('touchStart', { 1: STICK });
+  await touches('touchMove', { 1: [STICK[0], STICK[1] - 70] });
+  await page.evaluate(() => dispatchEvent(new Event('blur')));
+  await wait(500);
+  const state = await read();
+  await touches('touchEnd', {});
+  assert.equal(state.speed, 0);
+});
+
+await check('the page does not scroll or zoom', async () => {
+  await touches('touchStart', { 1: [400, 250] });
+  await touches('touchMove', { 1: [400, 20] });
+  await touches('touchEnd', {});
+  assert.deepEqual(await page.evaluate(() => [scrollX, scrollY, visualViewport.scale]), [0, 0, 1]);
+});
+
+await check('rotating the phone releases input and fits the screen', async () => {
+  await touches('touchStart', { 1: STICK });
+  await touches('touchMove', { 1: [STICK[0], STICK[1] - 70] });
+  await page.setViewportSize({ width: 390, height: 700 });
+  await wait(700);
+  const aspect = await page.evaluate(() => [__game.view.camera.aspect, innerWidth / innerHeight, __game.body.speed]);
+  await touches('touchEnd', {});
+  await page.setViewportSize({ width: 750, height: 324 });
+  await wait(300);
+  assert.ok(Math.abs(aspect[0] - aspect[1]) < 0.02);
+  assert.equal(aspect[2], 0);
+});
+
+await check('settings change sensitivity and graphics', async () => {
+  const turn = async () => {
+    const { yaw } = await read();
+    await touches('touchStart', { 1: [420, 110] });
+    await touches('touchMove', { 1: [520, 110] });
+    await wait(150);
+    await touches('touchEnd', {});
+    return Math.abs((await read()).yaw - yaw);
+  };
+  const normal = await turn();
+  await page.locator('#settings-open').tap();
+  await page.screenshot({ path: `${OUTPUT}/settings.png` });
+  await page.locator('#sensitivity').fill('200');
+  const graphics = {};
+  for (const level of ['low', 'high', 'medium']) {
+    await page.locator(`[data-quality=${level}]`).tap();
+    await wait(700);
+    graphics[level] = await page.evaluate(() => [document.getElementById('game').width, __game.renderer.info.render.triangles]);
+  }
+  await page.locator('#settings-close').tap();
+  const fast = await turn();
+  assert.ok(Math.abs(fast / normal - 2) < 0.1, `turned ${normal} and ${fast}`);
+  assert.deepEqual([graphics.low[0], graphics.medium[0], graphics.high[0]], [750, 1125, 1500]);
+  assert.ok(graphics.low[1] < graphics.medium[1] * 0.7);
+  return `${Math.round(graphics.low[1] / 1000)}k triangles on Low, ${Math.round(graphics.medium[1] / 1000)}k on Medium`;
+});
+
+await check('the game stops in the background and continues afterwards', async () => {
+  const setHidden = (hidden) => page.evaluate((value) => {
+    Object.defineProperty(document, 'hidden', { value, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, hidden);
+  const frame = () => page.evaluate(() => __game.renderer.info.render.frame);
+  await setHidden(true);
+  const before = await frame();
+  await wait(500);
+  assert.equal(await frame(), before);
+  await setHidden(false);
+  await wait(500);
+  assert.ok((await frame()) > before);
+});
+
+await check('lost graphics memory is restored', async () => {
+  await page.evaluate(() => {
+    const extension = __game.renderer.getContext().getExtension('WEBGL_lose_context');
+    extension.loseContext();
+    setTimeout(() => extension.restoreContext(), 600);
+  });
+  await wait(300);
+  assert.ok(await page.locator('#notice').isVisible());
+  await wait(1500);
+  assert.ok(await page.locator('#notice').isHidden());
+  const image = await page.screenshot({ path: `${OUTPUT}/restored.png` });
+  assert.ok(image.length > 100_000, 'the picture is nearly empty');
+});
+
+// From here the tests step the game directly, which is exact and much faster than real time.
+section = 'world';
+await page.evaluate(() => {
+  __game.loop.stop();
+  const STEP = 1 / 60;
+  const { body, model } = __game;
+  __game.run = (seconds, x, z, onStep = () => {}) => {
+    for (let i = 0; i < seconds * 60; i++) {
+      body.update(STEP, x, z);
+      model.update(STEP, body);
+      onStep(i);
+    }
+  };
+  __game.random = ((seed) => () => (seed = (seed * 16807) % 2147483647) / 2147483647)(42);
+});
+
+await check('20 minutes of random running and jumping never breaks collision', async () => {
+  const result = await page.evaluate(() => {
+    const { body, collision, random } = __game;
+    let stuck = 0;
+    const worst = { under: 0, inside: 0, radius: 0, leap: 0 };
+    for (let walk = 0; walk < 300; walk++) {
+      const angle = random() * 7;
+      body.place(Math.cos(angle) * random() * 20, Math.sin(angle) * random() * 20);
+      collision.resolve(body.position, 0.38);
+      for (let leg = 0; leg < 4; leg++) {
+        const turn = random() * 7;
+        __game.run(1, Math.cos(turn), Math.sin(turn), () => {
+          if (random() < 0.03) body.requestJump();
+          const { x, y, z } = body.position;
+          worst.under = Math.max(worst.under, collision.groundAt(x, z, y) - y);
+          const before = { x, y, z };
+          collision.resolve(before, 0.38);
+          // Stepping off a ledge eases Aeren out over a few steps. Staying inside longer is a failure.
+          const inside = Math.hypot(before.x - x, before.z - z) > 0.02;
+          stuck = body.grounded && inside ? stuck + 1 : 0;
+          worst.inside = Math.max(worst.inside, stuck);
+          worst.radius = Math.max(worst.radius, Math.hypot(x, z));
+          worst.leap = Math.max(worst.leap, Math.hypot(x - body.previous.x, z - body.previous.z));
+        });
+      }
+    }
+    return worst;
+  });
+  assert.ok(result.under < 0.01, `sank ${result.under}`);
+  assert.ok(result.inside <= 6, `inside an obstacle for ${result.inside} steps`);
+  assert.ok(result.radius <= 35.001 && result.leap < 0.25, JSON.stringify(result));
+  return `furthest from the middle ${result.radius.toFixed(1)}, longest overlap ${result.inside} steps of 1/60 s`;
+});
+
+await check('the banks cannot be climbed', async () => {
+  const radius = await page.evaluate(() => {
+    let furthest = 0;
+    for (let i = 0; i < 48; i++) {
+      const [x, z] = [Math.cos((i / 48) * Math.PI * 2), Math.sin((i / 48) * Math.PI * 2)];
+      __game.body.place(x * 24, z * 24);
+      __game.run(6, x, z, (step) => step % 50 === 0 && __game.body.requestJump());
+      furthest = Math.max(furthest, Math.hypot(__game.body.position.x, __game.body.position.z));
+    }
+    return furthest;
+  });
+  assert.ok(radius < 34.9, `reached ${radius}`);
+  return `furthest ${radius.toFixed(1)} of 35`;
+});
+
+await check('a jump rises about 1.6 units, and cannot be repeated in the air', async () => {
+  const jump = await page.evaluate(() => {
+    const { body } = __game;
+    body.place(0, 0);
+    const from = body.position.y;
+    const jumps = body.jumps;
+    let top = 0;
+    let air = 0;
+    body.requestJump();
+    __game.run(1.5, 0, 0, (i) => {
+      if (i === 20) body.requestJump();
+      top = Math.max(top, body.position.y - from);
+      if (!body.grounded) air++;
+    });
+    return { top, air: air / 60, count: body.jumps - jumps };
+  });
+  assert.ok(jump.top > 1.4 && jump.top < 1.8, `height ${jump.top}`);
+  assert.equal(jump.count, 1);
+  return `${jump.top.toFixed(2)} units, ${jump.air.toFixed(2)} s in the air`;
+});
+
+await check('the camera stays above ground and out of trees and rocks', async () => {
+  const result = await page.evaluate(async () => {
+    const { body, view, collision, random } = __game;
+    let low = 1;
+    let blocked = 0;
+    for (let i = 0; i < 3000; i++) {
+      if (i % 10 === 0) {
+        const [angle, radius] = [random() * 7, random() * 30];
+        body.place(Math.cos(angle) * radius, Math.sin(angle) * radius);
+        collision.resolve(body.position, 0.38);
+        body.position.y = collision.groundAt(body.position.x, body.position.z, body.position.y);
+        for (let settle = 0; settle < 90; settle++) view.update(1 / 30, body.position);
+      }
+      view.rotate((random() - 0.5) * 2, (random() - 0.5) * 1.2);
+      view.update(1 / 30, body.position);
+      const eye = view.camera.position;
+      low = Math.min(low, eye.y - collision.groundAt(eye.x, eye.z, -Infinity));
+      const head = { x: body.position.x, y: body.position.y + 1.5, z: body.position.z };
+      if (collision.clearFraction(head, eye) < 0.98) blocked++;
+    }
+    return { low, blocked };
+  });
+  assert.ok(result.low > 0.3, `lowest ${result.low}`);
+  assert.ok(result.blocked <= 30, `view blocked ${result.blocked} of 3000 times`);
+  return `view blocked ${result.blocked} of 3000 times`;
+});
+
+await check('animations follow the movement in the right order', async () => {
+  const order = await page.evaluate(() => {
+    const { body, model } = __game;
+    const seen = [];
+    const note = () => seen.at(-1) !== model.state && seen.push(model.state);
+    body.place(0, 0);
+    __game.run(0.5, 0, 0, note);
+    __game.run(1, 0.5, 0.2, note);
+    __game.run(1, 1, 0.2, note);
+    __game.run(0.6, 0, 0, note);
+    body.requestJump();
+    __game.run(2, 0, 0, note);
+    return seen;
+  });
+  assert.deepEqual(order, ['Idle_A', 'Walking_A', 'Running_A', 'Walking_A', 'Idle_A', 'Jump_Start', 'Jump_Idle', 'Jump_Land', 'Idle_A'].filter((state, i) => !(i === 3 && order[3] === 'Idle_A')));
+});
+
+await check('feet do not slide, and poses never snap', async () => {
+  const result = await page.evaluate(() => {
+    const { body, model } = __game;
+    const bones = [];
+    model.root.traverse((node) => node.isBone && bones.push(node));
+    const toes = bones.filter((bone) => bone.name.startsWith('toes'));
+    const Vector = body.position.constructor;
+    const spot = (bone) => bone.getWorldPosition(new Vector());
+
+    function slide(push) {
+      body.place(-6, 6.5);
+      body.facing = Math.PI / 2;
+      __game.run(1, push, 0);
+      const moves = [];
+      let last = null;
+      __game.run(1.2, push, 0, () => {
+        model.place(body, 1);
+        model.root.updateMatrixWorld(true);
+        const now = toes.map((bone) => spot(bone));
+        if (last) {
+          const low = now[0].y < now[1].y ? 0 : 1;
+          moves.push((now[low].x - last[low].x) * 60);
+        }
+        last = now;
+      });
+      moves.sort((a, b) => a - b);
+      return moves[Math.floor(moves.length / 2)] / body.speed;
+    }
+
+    let snap = 0;
+    let snapAt = '';
+    let previous = null;
+    const watch = () => {
+      const now = bones.map((bone) => bone.quaternion.clone());
+      if (previous) now.forEach((q, i) => {
+        const turn = (q.angleTo(previous[i]) * 180) / Math.PI;
+        if (turn > snap) [snap, snapAt] = [turn, `${bones[i].name} in ${model.state}, ${body.speed.toFixed(1)}`];
+      });
+      previous = now;
+    };
+    const walk = slide(0.6);
+    const run = slide(1);
+    body.place(0, 0);
+    __game.run(0.5, 0, 0, watch);
+    for (const [seconds, x, z, jump] of [[0.6, 0.5, 0], [0.6, 1, 0], [0.4, -1, 0], [0.3, 0, 0], [1.4, 0, 0, 1], [0.5, 0, 1], [1.2, 0, 1, 1], [0.6, 0, 0], [0.2, 0, 0, 1], [1.5, 0, 0]]) {
+      if (jump) body.requestJump();
+      __game.run(seconds, x, z, watch);
+    }
+    return { walk, run, snap, snapAt };
+  });
+  // KayKit's own walk swings the lower leg 30 degrees per step at normal speed, and it plays up to twice as fast.
+  const text = `slide ${(result.walk * 100).toFixed(0)}% walking, ${(result.run * 100).toFixed(0)}% running; largest turn in one step ${result.snap.toFixed(0)} degrees, ${result.snapAt}`;
+  assert.ok(Math.abs(result.walk) < 0.2 && Math.abs(result.run) < 0.2 && result.snap < 60, text);
+  return text;
+});
+
+await check('the scene stays within the drawing budget', async () => {
+  const worst = await page.evaluate(() => {
+    const { body, view, renderer, scene } = __game;
+    const most = { calls: 0, triangles: 0 };
+    for (let i = 0; i < 24; i++) {
+      body.place(Math.cos(i) * (i % 4) * 7, Math.sin(i) * (i % 4) * 7);
+      view.rotate(0.8, i % 2 ? 0.15 : -0.15);
+      for (let k = 0; k < 40; k++) view.update(1 / 30, body.position);
+      renderer.render(scene, view.camera);
+      most.calls = Math.max(most.calls, renderer.info.render.calls);
+      most.triangles = Math.max(most.triangles, renderer.info.render.triangles);
+    }
+    return most;
+  });
+  const text = `${worst.calls} draw calls, ${Math.round(worst.triangles / 1000)}k triangles at most`;
+  assert.ok(worst.calls <= 100 && worst.triangles <= 150_000, text);
+  return text;
+});
+
+section = 'end';
+await check('no errors were logged', async () => assert.deepEqual(problems, []));
+
+await browser.close();
+await server.close();
+console.log(failed ? `\n${failed} checks failed` : '\nAll checks passed');
+process.exitCode = failed ? 1 : 0;

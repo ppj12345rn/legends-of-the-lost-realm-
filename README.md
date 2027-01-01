@@ -2,7 +2,16 @@
 
 An original 3D fantasy adventure for iPhone Safari, built with Three.js and Vite.
 
-**Status:** Phase 1, project setup. The current page is a setup test, not the game world.
+**Status:** Phase 1, core foundation. Aeren can walk, run and jump around a forest clearing.
+
+| Input | Touch | Computer |
+| --- | --- | --- |
+| Move | Joystick on the left. Push lightly to walk, fully to run | WASD or arrow keys |
+| Camera | Drag the right side | Drag with the mouse |
+| Zoom | Pinch with two fingers on the right side | Mouse wheel |
+| Jump | Arrow button | Space |
+
+Add `#slow` to the address to watch the animations at quarter speed.
 
 ## Run it
 
@@ -18,8 +27,10 @@ npm run dev
 | `npm run dev` | Runs the game locally |
 | `npm run build` | Makes the production build in `dist` |
 | `npm run build:claude` | Makes the version played inside Claude, in `dist-claude` |
+| `npm run build:single` | Makes one HTML file that opens without a server, in `dist-single` |
 | `npm test` | Checks the original and optimized assets |
 | `npm run smoke` | Opens the production build in Chrome at iPhone size |
+| `npm run play` | Plays the production build with multi-touch and checks movement, camera, collision and animation |
 | `npm run assets` | Rebuilds `public/assets` from `assets-source` |
 
 Every push to `main` is tested and published through GitHub Pages.
