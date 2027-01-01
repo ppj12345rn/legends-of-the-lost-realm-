@@ -579,15 +579,15 @@ await check('feet do not slide, and poses never snap', async () => {
   return text;
 });
 
-/** Draws the view in twelve directions from every spot and fails when one is too heavy. */
+/** Draws 144 views from every spot, always the same ones, and fails when one is too heavy. */
 async function checkBudget(spots) {
   const worst = await page.evaluate((list) => {
     const { body, view, renderer, scene, stream, sites, model } = __game;
-    const most = { calls: 0, triangles: 0 };
+    const most = { calls: 0, triangles: 0, over: 0 };
+    // The number of draw calls does not depend on the size of the picture.
+    const ratio = renderer.getPixelRatio();
+    renderer.setPixelRatio(0.1);
     for (const [x, z, y] of list) {
-      // Earlier checks leave the camera looking down, which hides most of the world.
-      view.pitch = 0.3;
-      view.zoom(6 / view.distance);
       body.place(x, z);
       if (y !== undefined) body.position.y = y;
       body.previous.copy(body.position);
@@ -595,19 +595,26 @@ async function checkBudget(spots) {
       sites.settle(body.position);
       view.snap(body.position);
       model.place(body, 1);
-      for (let turn = 0; turn < 12; turn++) {
-        view.rotate(Math.PI / 6, turn % 2 ? 0.1 : -0.1);
-        for (let k = 0; k < 40; k++) view.update(1 / 30, body.position);
-        __game.beforeRender(1, 0);
-        renderer.render(scene, view.camera);
-        const { calls, triangles } = renderer.info.render;
-        if (calls > most.calls) [most.calls, most.busiest] = [calls, `${x.toFixed(0)}, ${z.toFixed(0)}, yaw ${view.yaw.toFixed(1)}, ${__game.signs.group.children.filter((sign) => sign.visible).length} signs near`];
-        if (triangles > most.triangles) [most.triangles, most.where] = [triangles, `${x.toFixed(0)}, ${z.toFixed(0)}`];
+      for (const distance of [6, 10]) {
+        view.zoom(distance / view.distance);
+        for (const pitch of [0.05, 0.3]) {
+          for (let turn = 0; turn < 36; turn++) {
+            Object.assign(view, { yaw: (turn * Math.PI) / 18, pitch });
+            for (let k = 0; k < (turn ? 4 : 40); k++) view.update(1 / 30, body.position);
+            __game.beforeRender(1, 0);
+            renderer.render(scene, view.camera);
+            const { calls, triangles } = renderer.info.render;
+            if (calls > 100) most.over++;
+            if (calls > most.calls) [most.calls, most.busiest] = [calls, `${x.toFixed(0)}, ${z.toFixed(0)}, yaw ${turn * 10}°, distance ${distance}`];
+            if (triangles > most.triangles) [most.triangles, most.where] = [triangles, `${x.toFixed(0)}, ${z.toFixed(0)}`];
+          }
+        }
       }
     }
+    renderer.setPixelRatio(ratio);
     return most;
   }, spots);
-  const text = `${worst.calls} draw calls, ${Math.round(worst.triangles / 1000)}k triangles at most, in ${spots.length * 12} views; heaviest at ${worst.where}, most calls at ${worst.busiest}`;
+  const text = `${worst.calls} draw calls, ${Math.round(worst.triangles / 1000)}k triangles at most, in ${spots.length * 144} views, ${worst.over} of them over 100 calls; heaviest at ${worst.where}, most calls at ${worst.busiest}`;
   assert.ok(worst.calls <= 100 && worst.triangles <= 150_000, text);
   return text;
 }

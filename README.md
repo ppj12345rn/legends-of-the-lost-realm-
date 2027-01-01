@@ -34,6 +34,8 @@ npm run dev
 | `npm test` | Checks the original and optimized assets |
 | `npm run smoke` | Opens the production build in Chrome at iPhone size |
 | `npm run play` | Plays the production build with multi-touch and checks movement, camera, collision and animation |
+| `npm run baseline -- check <folder>` | Compares the build with the recording of release 2.5: things to use, state, game time, collision, recovery, pictures |
+| `npm run baseline -- measure <file.json>` | Measures draw calls, triangles, frame times and memory in Chrome |
 | `npm run assets` | Rebuilds `public/assets` from `assets-source` |
 
 Every push to `main` is tested and published through GitHub Pages.
