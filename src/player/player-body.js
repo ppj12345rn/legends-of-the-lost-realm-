@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { BOUNDARY_RADIUS, heightAt, normalAt } from '../world/terrain.js';
+import { heightAt, normalAt } from '../world/terrain.js';
+import { isLost, isSafeSpot, keepInside } from '../world/world-map.js';
 
 export const MOVE = {
   radius: 0.38,
@@ -35,11 +36,14 @@ export class PlayerBody {
   grounded = true;
   airTime = 0;
   jumps = 0;
+  /** How often Aeren was brought back to safe ground. */
+  rescues = 0;
   #collision;
   #normal = new THREE.Vector3();
   #safe = new THREE.Vector3();
   #jumpWish = 0;
   #rising = false;
+  #sliding = false;
 
   constructor(collision) {
     this.#collision = collision;
@@ -77,7 +81,7 @@ export class PlayerBody {
     if (push) this.facing = turnTowards(this.facing, Math.atan2(moveX, moveZ), 1 - Math.exp(-TURN_RATE * step));
 
     this.#jumpWish -= step;
-    if (this.#jumpWish > 0 && !this.#rising && this.airTime < COYOTE_TIME) {
+    if (this.#jumpWish > 0 && !this.#rising && !this.#sliding && this.airTime < COYOTE_TIME) {
       velocity.y = MOVE.jumpSpeed;
       this.#jumpWish = 0;
       this.#rising = true;
@@ -89,7 +93,7 @@ export class PlayerBody {
     position.x += velocity.x * step;
     position.z += velocity.z * step;
     this.#collision.resolve(position, MOVE.radius, MAX_PUSH, this.previous);
-    this.#stayInside();
+    keepInside(position);
     this.#fall(step);
 
     // Blocked movement should not keep its speed, or Aeren would run on the spot.
@@ -105,10 +109,13 @@ export class PlayerBody {
   /** On slopes that are too steep, removes uphill movement and pulls downhill. */
   #slide(step) {
     const { position, velocity } = this;
+    this.#sliding = false;
     const ground = heightAt(position.x, position.z);
     if (position.y > ground + 0.1) return;
     const normal = normalAt(position.x, position.z, this.#normal);
     if (normal.y >= WALKABLE) return;
+    // Jumping again and again must not climb a cliff.
+    this.#sliding = true;
     const flat = Math.hypot(normal.x, normal.z);
     const downX = normal.x / flat;
     const downZ = normal.z / flat;
@@ -117,14 +124,6 @@ export class PlayerBody {
     const change = along < 0 ? wanted - along : Math.min(wanted - along, 30 * step);
     velocity.x += downX * change;
     velocity.z += downZ * change;
-  }
-
-  #stayInside() {
-    const { position } = this;
-    const distance = Math.hypot(position.x, position.z);
-    if (distance <= BOUNDARY_RADIUS) return;
-    position.x *= BOUNDARY_RADIUS / distance;
-    position.z *= BOUNDARY_RADIUS / distance;
   }
 
   #fall(step) {
@@ -150,17 +149,18 @@ export class PlayerBody {
     }
   }
 
-  /** Returns to the last safe spot if something ever goes badly wrong. */
+  /** Returns to the last safe spot after a fall into the gorge, or if something ever goes badly wrong. */
   #recover() {
     const { position } = this;
     const valid = Number.isFinite(position.x + position.y + position.z);
-    if (valid && position.y > heightAt(position.x, position.z) - 2) {
-      if (this.grounded) this.#safe.copy(position);
+    if (valid && position.y > heightAt(position.x, position.z) - 2 && !isLost(position)) {
+      if (this.grounded && isSafeSpot(position.x, position.z)) this.#safe.copy(position);
       return;
     }
     position.copy(this.#safe);
     this.previous.copy(this.#safe);
     this.velocity.set(0, 0, 0);
+    this.rescues++;
   }
 }
 

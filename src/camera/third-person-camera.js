@@ -31,6 +31,11 @@ export class ThirdPersonCamera {
     this.#target.y += TARGET_HEIGHT;
   }
 
+  /** Jumps to the player at once, after being moved a long way. */
+  snap(player) {
+    this.#target.set(player.x, player.y + TARGET_HEIGHT, player.z);
+  }
+
   resize(width, height) {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();

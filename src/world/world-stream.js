@@ -1,0 +1,157 @@
+import * as THREE from 'three';
+import { Props } from './props.js';
+import { CHUNK_SIZE, createGround } from './terrain.js';
+import { WORLD_HALF } from './world-map.js';
+
+const FIRST = Math.floor(-WORLD_HALF / CHUNK_SIZE);
+const LAST = Math.ceil(WORLD_HALF / CHUNK_SIZE) - 1;
+/** Full models and collision exist within this distance. */
+const NEAR = 30;
+/** This close, chunks are finished at once, whatever it costs, so nobody walks into nothing. */
+const ESSENTIAL = 12;
+/** Chunks are kept a little longer than needed, so walking back and forth does not rebuild them. */
+const SLACK = 10;
+const CHECK_EVERY = 1;
+
+/** Builds the world around the player piece by piece and removes what is left behind. */
+export class WorldStream {
+  group = new THREE.Group();
+  stats = { built: 0, removed: 0, slowest: 0 };
+  #chunks = new Map();
+  #queue = [];
+  #props;
+  #collision;
+  #ground = new THREE.MeshLambertMaterial({ vertexColors: true });
+  #view = 70;
+  #grass = true;
+  #checked = { x: Infinity, z: Infinity };
+
+  constructor(forest, lightForest, collision) {
+    this.group.name = 'World';
+    this.#props = new Props(forest, lightForest);
+    this.#collision = collision;
+  }
+
+  get size() {
+    return this.#chunks.size;
+  }
+
+  /** True when full models and collision exist everywhere within `reach`. */
+  isReady({ x, z }, reach) {
+    for (const [dx, dz] of [[0, 0], [reach, 0], [-reach, 0], [0, reach], [0, -reach]]) {
+      const [cx, cz] = [x + dx, z + dz].map((value) => Math.floor(value / CHUNK_SIZE));
+      if (Math.min(cx, cz) >= FIRST && Math.max(cx, cz) <= LAST && !this.#chunks.get(`${cx},${cz}`)?.near) return false;
+    }
+    return true;
+  }
+
+  setView(distance, grass) {
+    this.#view = distance;
+    this.#grass = grass;
+    this.#checked.x = Infinity;
+    for (const { grass: mesh } of this.#chunks.values()) if (mesh) mesh.visible = grass;
+  }
+
+  /** Call once per frame. Builds at most one piece, unless the player is right beside it. */
+  update({ x, z }) {
+    if (Math.hypot(x - this.#checked.x, z - this.#checked.z) > CHECK_EVERY) this.#check(x, z);
+    while (this.#queue.length) {
+      const essential = this.#queue[0].distance < ESSENTIAL;
+      this.#build(this.#queue.shift());
+      if (!essential) break;
+    }
+  }
+
+  /** Builds everything around a spot at once, for the start and after a long move. */
+  settle({ x, z }) {
+    this.#check(x, z);
+    while (this.#queue.length) this.#build(this.#queue.shift());
+  }
+
+  #check(x, z) {
+    this.#checked = { x, z };
+    for (const chunk of this.#chunks.values()) {
+      const distance = distanceTo(chunk, x, z);
+      if (distance > this.#view + SLACK) this.#remove(chunk);
+      else if (chunk.near && distance > NEAR + SLACK) this.#removeNear(chunk);
+    }
+    this.#queue = [];
+    const reach = Math.ceil(this.#view / CHUNK_SIZE);
+    const [mx, mz] = [Math.floor(x / CHUNK_SIZE), Math.floor(z / CHUNK_SIZE)];
+    for (let cz = Math.max(mz - reach, FIRST); cz <= Math.min(mz + reach, LAST); cz++) {
+      for (let cx = Math.max(mx - reach, FIRST); cx <= Math.min(mx + reach, LAST); cx++) {
+        const distance = distanceTo({ cx, cz }, x, z);
+        if (distance > this.#view) continue;
+        const chunk = this.#chunks.get(`${cx},${cz}`);
+        const near = distance <= NEAR;
+        if (!chunk || (near && !chunk.near)) this.#queue.push({ cx, cz, near, distance });
+      }
+    }
+    this.#queue.sort((a, b) => a.distance - b.distance);
+  }
+
+  #build({ cx, cz, near }) {
+    const started = performance.now();
+    const key = `${cx},${cz}`;
+    let chunk = this.#chunks.get(key);
+    if (!chunk) {
+      chunk = { key, cx, cz, near: false };
+      this.#chunks.set(key, chunk);
+      chunk.ground = this.#add(createGround(cx, cz), this.#ground);
+      // Chunks that start near skip the light version until the player walks away.
+      if (!near) chunk.far = this.#add(this.#props.far(cx, cz), this.#props.material);
+    }
+    if (near) {
+      const { standing, grass, solids } = this.#props.near(cx, cz);
+      chunk.near = true;
+      chunk.standing = this.#add(standing, this.#props.material);
+      if (chunk.standing) chunk.standing.castShadow = true;
+      chunk.grass = this.#add(grass, this.#props.material);
+      if (chunk.grass) chunk.grass.visible = this.#grass;
+      if (chunk.far) chunk.far.visible = false;
+      this.#collision.add(key, solids);
+    }
+    this.stats.built++;
+    this.stats.slowest = Math.max(this.stats.slowest, performance.now() - started);
+  }
+
+  #add(geometry, material) {
+    if (!geometry) return null;
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.receiveShadow = true;
+    mesh.matrixAutoUpdate = false;
+    this.group.add(mesh);
+    return mesh;
+  }
+
+  #removeNear(chunk) {
+    this.#discard(chunk, 'standing', 'grass');
+    this.#collision.remove(chunk.key);
+    chunk.near = false;
+    chunk.far ??= this.#add(this.#props.far(chunk.cx, chunk.cz), this.#props.material);
+    if (chunk.far) chunk.far.visible = true;
+  }
+
+  #remove(chunk) {
+    this.#discard(chunk, 'ground', 'far', 'standing', 'grass');
+    if (chunk.near) this.#collision.remove(chunk.key);
+    this.#chunks.delete(chunk.key);
+    this.stats.removed++;
+  }
+
+  /** Gives the graphics memory back. */
+  #discard(chunk, ...parts) {
+    for (const part of parts) {
+      if (!chunk[part]) continue;
+      this.group.remove(chunk[part]);
+      chunk[part].geometry.dispose();
+      chunk[part] = null;
+    }
+  }
+}
+
+/** Distance from a spot to the nearest point of a chunk. */
+function distanceTo({ cx, cz }, x, z) {
+  const beside = (value, low) => Math.max(low - value, value - low - CHUNK_SIZE, 0);
+  return Math.hypot(beside(x, cx * CHUNK_SIZE), beside(z, cz * CHUNK_SIZE));
+}

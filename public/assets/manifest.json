@@ -14,6 +14,11 @@
       "file": "environments/forest/forest.glb",
       "bytes": 655036,
       "hash": "10446928b6"
+    },
+    "forest-light": {
+      "file": "environments/forest/forest-light.glb",
+      "bytes": 274356,
+      "hash": "1186fd4e75"
     }
   }
 }

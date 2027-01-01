@@ -11,7 +11,17 @@ const CELL = 6;
 export class Collision {
   #cells = new Map();
 
-  constructor(solids) {
+  #groups = new Map();
+
+  /** Number of chunks that have collision now. */
+  get size() {
+    return this.#groups.size;
+  }
+
+  /** Adds the trees and rocks of one chunk. */
+  add(group, solids) {
+    const added = [];
+    this.#groups.set(group, added);
     for (const { kind, geometry } of solids) {
       const triangles = readTriangles(geometry);
       const base = Math.min(...everyNth(triangles, 1));
@@ -22,16 +32,30 @@ export class Collision {
       }
       const solid = { kind, triangles, outline: convexOutline(points), bounds: boundsOf(triangles) };
       this.#register(solid);
+      added.push(solid);
     }
+  }
+
+  remove(group) {
+    for (const solid of this.#groups.get(group) ?? []) {
+      for (const key of solid.cells) {
+        const left = this.#cells.get(key).filter((other) => other !== solid);
+        if (left.length) this.#cells.set(key, left);
+        else this.#cells.delete(key);
+      }
+    }
+    this.#groups.delete(group);
   }
 
   #register(solid) {
     const { bounds } = solid;
+    solid.cells = [];
     for (let cx = Math.floor(bounds.minX / CELL); cx <= Math.floor(bounds.maxX / CELL); cx++) {
       for (let cz = Math.floor(bounds.minZ / CELL); cz <= Math.floor(bounds.maxZ / CELL); cz++) {
         const key = `${cx},${cz}`;
         if (!this.#cells.has(key)) this.#cells.set(key, []);
         this.#cells.get(key).push(solid);
+        solid.cells.push(key);
       }
     }
   }
