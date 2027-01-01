@@ -155,6 +155,46 @@ export function hollowOf(x, z, y) {
   return number && y < sample(ceilings, x, z) ? HOLLOWS[number - 1] : null;
 }
 
+/**
+ * The openings of a hollow: every edge between roofed and open ground with room between floor and ceiling. Edges in a
+ * row make one opening. It lies at `at` on `axis`, `side` points outwards, `low` and `high` are its floor and ceiling.
+ */
+export function mouthEdges(hollow) {
+  const number = HOLLOWS.indexOf(hollow) + 1;
+  const { west, east, north, south } = hollow.bounds;
+  const room = (x, z) => {
+    const cell = cellAt(x, z);
+    return [floors[cell], Math.min(ceilings[cell], heights[cell])];
+  };
+  const openings = [];
+  const look = (axis, side, outer, inner) => {
+    for (const at of outer) {
+      let opening = null;
+      for (const along of inner) {
+        // The cell inside the edge, its neighbor outside, and the two ends of the edge.
+        const cellOf = (offset) => (axis === 'z' ? roofed[cellAt(along, at + offset)] : roofed[cellAt(at + offset, along)]);
+        const ends = [along, along + 1].map((end) => (axis === 'z' ? room(end, at) : room(at, end)));
+        const open = cellOf(side > 0 ? -1 : 0) === number && cellOf(side > 0 ? 0 : -1) !== number && ends.some(([low, high]) => high - low > 0.02);
+        if (!open) {
+          opening = null;
+          continue;
+        }
+        if (!opening) openings.push(opening = { axis, at, side, from: along, to: along, low: Infinity, high: -Infinity });
+        opening.to = along + 1;
+        for (const [low, high] of ends) [opening.low, opening.high] = [Math.min(opening.low, low), Math.max(opening.high, high)];
+      }
+    }
+  };
+  const [columns, rows] = [count(west, east), count(north, south)];
+  for (const side of [1, -1]) {
+    look('z', side, rows, columns);
+    look('x', side, columns, rows);
+  }
+  return openings;
+}
+
+const count = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+
 /** True where the ground was cut away for a hollow, with or without a roof. */
 export const isCutAway = (x, z) => Math.abs(sample(floors, x, z) - sample(heights, x, z)) > 0.05;
 
@@ -226,14 +266,17 @@ function paintInside(hollow, x, y, z, normal, color, ready = true) {
   return color.copy(inside).multiply((ready ? lightAt : brightnessAt)(hollow, x, y, z, normal, light));
 }
 
-/** The visible ground of one chunk. Chunks at the border are cut off at the end of the world. */
+/**
+ * The visible ground of one chunk. Chunks at the border are cut off at the end of the world. The floors and ceilings under
+ * a roof come first, and `userData.inside` tells how many corners they have, so that they can be left out, see batch.js.
+ */
 export function createGround(cx, cz) {
   const [x0, x1] = range(cx);
   const [z0, z1] = range(cz);
   const row = x1 - x0 + 1;
   const normal = new THREE.Vector3();
   const color = new THREE.Color();
-  const mesh = { positions: [], normals: [], colors: [], index: [] };
+  const mesh = { positions: [], normals: [], colors: [], index: [], inside: [], hollows: new Set() };
   const push = (x, y, z) => {
     mesh.positions.push(x, y, z);
     mesh.normals.push(normal.x, normal.y, normal.z);
@@ -261,7 +304,10 @@ export function createGround(cx, cz) {
       const d = push(x, y, z);
       if (x === x0 || z === z0) continue;
       const [a, b, c] = [d - row - 1, d - row, d - 1];
-      mesh.index.push(a, c, b, b, c, d);
+      // At the rim of a hollow floor and surface meet, so that ground stays in the picture.
+      const number = roofed[cellAt(x - 1, z - 1)] && [[x - 1, z - 1], [x, z - 1], [x - 1, z], [x, z]].every(([px, pz]) => isCutAway(px, pz)) ? roofed[cellAt(x - 1, z - 1)] : 0;
+      if (number) mesh.hollows.add(HOLLOWS[number - 1]);
+      (number ? mesh.inside : mesh.index).push(a, c, b, b, c, d);
     }
   }
   addRoofs(mesh, push, normal, color, x0, x1, z0, z1);
@@ -269,8 +315,16 @@ export function createGround(cx, cz) {
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(mesh.positions, 3));
   geometry.setAttribute('normal', new THREE.Float32BufferAttribute(mesh.normals, 3));
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(mesh.colors, 3));
-  geometry.setIndex(mesh.index);
+  geometry.setIndex([...mesh.inside, ...mesh.index]);
+  if (mesh.inside.length) geometry.userData.inside = { count: mesh.inside.length, hollows: [...mesh.hollows], box: boxOf(mesh) };
   return geometry;
+}
+
+function boxOf({ positions, inside }) {
+  const box = new THREE.Box3();
+  const point = new THREE.Vector3();
+  for (const corner of inside) box.expandByPoint(point.fromArray(positions, corner * 3));
+  return box;
 }
 
 const shade = new THREE.Color();
@@ -323,7 +377,7 @@ function addRoofs(mesh, push, normal, color, x0, x1, z0, z1) {
       const hollow = HOLLOWS[number - 1];
       const [a, b, c, d] = [[x, z], [x + 1, z], [x, z + 1], [x + 1, z + 1]];
       mesh.index.push(top(...a), top(...c), top(...b), top(...b), top(...c), top(...d));
-      mesh.index.push(under(hollow, ...a), under(hollow, ...b), under(hollow, ...c), under(hollow, ...b), under(hollow, ...d), under(hollow, ...c));
+      mesh.inside.push(under(hollow, ...a), under(hollow, ...b), under(hollow, ...c), under(hollow, ...b), under(hollow, ...d), under(hollow, ...c));
       const roof = roofOver(hollow, x, z);
       if (z + 1 === roof.south) mesh.index.push(face(...c, false, 1), face(...d, false, 1), face(...c, true, 1), face(...c, true, 1), face(...d, false, 1), face(...d, true, 1));
       if (z === roof.north) mesh.index.push(face(...b, false, -1), face(...a, false, -1), face(...b, true, -1), face(...b, true, -1), face(...a, false, -1), face(...a, true, -1));

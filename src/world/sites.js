@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { drawGroupsInView, markGroups } from './batch.js';
 import { allTorches, brightnessAt, insideNormal, lightAt } from './cave-light.js';
-import { HOLLOWS } from './hollows.js';
+import { HOLLOWS, depthInside } from './hollows.js';
 import { castLightShadow, withShadow } from './props.js';
 import { TORCHES } from '../interaction/objects-plan.js';
 import { OPEN_TORCHES, SCREENS, SITES } from './sites-plan.js';
@@ -175,7 +176,7 @@ export class Sites {
     for (const item of below) yield lit.push(this.#light(this.#place(item, this.#kits.full, true), hollow, item[3].steps));
     const far = this.#mesh(parts, this.#material);
     yield;
-    meshes.below = this.#mesh(lit, this.#insideMaterial);
+    meshes.below = this.#inside(lit, hollow);
     meshes.far = far;
   }
 
@@ -199,6 +200,16 @@ export class Sites {
     const near = Boolean(meshes.full) && distance < NEAR + (meshes.full.visible ? SLACK : 0);
     if (meshes.full) meshes.full.visible = near;
     if (meshes.far) meshes.far.visible = !near;
+  }
+
+  /** What stands in the open part of a hollow comes first. The rest is only drawn while it can be seen. */
+  #inside(parts, hollow) {
+    const [open, deep] = [[], []];
+    for (const part of parts) (isUnderRoof(part, hollow) ? deep : open).push(part);
+    const mesh = this.#mesh([...open, ...deep], this.#insideMaterial);
+    markGroups(mesh.geometry, [open, deep], [null, hollow]);
+    drawGroupsInView(mesh);
+    return mesh;
   }
 
   #mesh(parts, material, light = null) {
@@ -293,6 +304,16 @@ const normal = new THREE.Vector3();
 const color = new THREE.Color();
 
 const edgeDistance = ({ center: [x, z], radius }, position) => Math.max(Math.hypot(position.x - x, position.z - z) - radius, 0);
+
+/** True when a model is behind the mouth and nowhere reaches through the ground above. */
+function isUnderRoof(geometry, hollow) {
+  const position = geometry.getAttribute('position');
+  for (let i = 0; i < position.count; i++) {
+    const [x, y, z] = [position.getX(i), position.getY(i), position.getZ(i)];
+    if (depthInside(hollow, x, z) < 0 || y > heightAt(x, z) - 0.3) return false;
+  }
+  return true;
+}
 
 /** The floor of a hollow. */
 export const floorAt = (x, z) => heightAt(x, z, -99);

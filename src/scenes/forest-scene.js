@@ -95,6 +95,7 @@ export function createForestScene([aeren, animations, forest, lightForest, river
 
   return {
     scene,
+    environment,
     view,
     body,
     model,
@@ -146,6 +147,7 @@ export function createForestScene([aeren, animations, forest, lightForest, river
       water.update(elapsed, body, viewDistance);
       village.update(elapsed, body.position, viewDistance);
       environment.follow(model.root.position);
+      environment.updateShadow(view.camera);
     },
   };
 }

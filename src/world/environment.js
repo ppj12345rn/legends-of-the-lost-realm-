@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { canSeeDaylight } from './mouths.js';
+import { hollowOf } from './terrain.js';
 
 /** Thin haze in the caves. */
 const CAVE_FOG = { color: new THREE.Color('#3d4a56'), near: 7, far: 52 };
@@ -8,6 +10,9 @@ const SUN_OFFSET = new THREE.Vector3(9, 16, 7);
 const SHADOW_REACH = 14;
 /** The sun moves in steps of this many units, which stops shadow edges from shimmering. */
 const SUN_STEP = (SHADOW_REACH * 2) / 128;
+
+const frustum = new THREE.Frustum();
+const matrix = new THREE.Matrix4();
 
 /** Sky, fog and sunlight. The shadow area follows the player. */
 export function createEnvironment(scene) {
@@ -32,6 +37,7 @@ export function createEnvironment(scene) {
       sun.shadow.mapSize.set(size, size);
       sun.shadow.map?.dispose();
       sun.shadow.map = null;
+      sun.shadow.needsUpdate = true;
     },
     setView(distance) {
       view = distance;
@@ -42,6 +48,16 @@ export function createEnvironment(scene) {
       scene.fog.color.copy(HORIZON).lerp(CAVE_FOG.color, share);
       scene.fog.near = THREE.MathUtils.lerp(view * 0.38, CAVE_FOG.near, share);
       scene.fog.far = THREE.MathUtils.lerp(view - 4, CAVE_FOG.far, share);
+    },
+    /** Call once the camera is in place. Deep in a cave, where the sun shines on nothing in view, its shadows are not drawn again. */
+    updateShadow(camera) {
+      const { x, y, z } = camera.position;
+      const hollow = hollowOf(x, z, y);
+      if (hollow) {
+        camera.updateMatrixWorld();
+        frustum.setFromProjectionMatrix(matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+      }
+      sun.shadow.autoUpdate = !hollow || canSeeDaylight(hollow, frustum);
     },
     follow(position) {
       sky.position.copy(position);

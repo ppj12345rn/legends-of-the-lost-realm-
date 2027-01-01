@@ -2,7 +2,7 @@
 //   node tests/baseline.mjs record <folder>   writes values.json and pictures of this build
 //   node tests/baseline.mjs check <folder> [part]   compares this build with a recorded one
 //   node tests/baseline.mjs measure <file.json> [map|routes]   draw calls, triangles, frame times and memory in Chrome; `map` leaves out the frame times, `routes` everything else
-// Parts of `check`: objects, state, time, collision, recovery, pictures. Run "npm run build" first.
+// Parts of `check`: objects, state, time, collision, recovery, hidden, pictures. Run "npm run build" first.
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
@@ -539,6 +539,174 @@ if (wanted('recovery')) {
     await playsOn(page);
     await page.close();
   }, true);
+}
+
+if (wanted('hidden')) {
+  /** Ways through every mouth, with the camera behind Aeren: [x, z, inside]. Each is walked in both directions. */
+  const WAYS = {
+    'forest cave': [[-87, -58], [-87, -76, true], [-88.5, -83, true], [-92, -92, true], [-84, -96.5, true], [-77, -95.5, true], [-75, -89, true]],
+    'room under the ruins': [[97.5, 33.5], [99, 34.6], [103, 34.6], [103, 31], [103, 24], [103, 20, true], [103, 15, true], [96, 13.5, true], [93.5, 15.5, true]],
+    'cave behind the waterfall': [[47, -89], [47.6, -98], [50, -105], [50.4, -111], [51, -116, true], [55, -118, true], [60, -117, true], [61, -111, true], [60.7, -108, true]],
+    'tunnel to the hidden garden': [[102.5, -3], [104, -11], [104, -17], [104.2, -20, true], [104, -25], [104, -30]],
+  };
+  await check('leaving out what is hidden never changes a picture', async () => {
+    const page = await open({ scale: 0.5 });
+    const report = await page.evaluate(async (ways) => {
+      const g = __game;
+      await g.fetchSites();
+      g.setQuality({ shadowSize: 1024, grass: true, view: 70 });
+      const { renderer, scene, view } = g;
+      const gl = renderer.getContext();
+      const sun = scene.children.find((node) => node.isDirectionalLight);
+      const size = gl.drawingBufferWidth * gl.drawingBufferHeight * 4;
+      const [less, all] = [new Uint8Array(size), new Uint8Array(size)];
+      const result = {};
+      let part;
+      const draw = (pixels) => {
+        renderer.render(scene, view.camera);
+        gl.readPixels(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        return [renderer.info.render.calls, renderer.info.render.triangles];
+      };
+      /** Whether a line through this pixel, or one of its corners, meets something left out before anything that is drawn. */
+      const isHiddenInFront = (pixel) => {
+        const { camera } = view;
+        const [width, height] = [gl.drawingBufferWidth, gl.drawingBufferHeight];
+        const [a, b, c, normal, spot, ray] = Array.from({ length: 6 }, () => camera.position.clone());
+        return [[0.5, 0.5], [0.1, 0.1], [0.9, 0.1], [0.1, 0.9], [0.9, 0.9]].some(([dx, dy]) => {
+          ray.set((((pixel % width) + dx) / width) * 2 - 1, ((Math.floor(pixel / width) + dy) / height) * 2 - 1, 0.5).unproject(camera).sub(camera.position).normalize();
+          const nearest = { drawn: Infinity, hidden: Infinity };
+          // Ground without a cave under it has no groups. Bushes that bend are left out.
+          [...g.stream.group.children, ...g.sites.group.children].forEach(({ isMesh, visible, matrixAutoUpdate, geometry }) => {
+            if (!isMesh || !visible || matrixAutoUpdate) return;
+            const groups = geometry.userData.groups ?? [{ start: 0, count: geometry.index.count }];
+            const [index, position] = [geometry.index.array, geometry.attributes.position.array];
+            groups.slice(0, geometry.userData.shown ?? 1).forEach(({ start, count, hollow, inside }) => {
+              for (let k = start; k < start + count; k += 3) {
+                a.fromArray(position, index[k] * 3);
+                b.fromArray(position, index[k + 1] * 3).sub(a);
+                c.fromArray(position, index[k + 2] * 3).sub(a);
+                const slope = normal.crossVectors(b, c).dot(ray);
+                if (slope >= 0) continue;
+                const distance = a.clone().sub(camera.position).dot(normal) / slope;
+                if (distance < camera.near) continue;
+                spot.copy(camera.position).addScaledVector(ray, distance).sub(a);
+                const [bb, bc, cc, sb, sc] = [b.dot(b), b.dot(c), c.dot(c), spot.dot(b), spot.dot(c)];
+                const [u, v] = [(cc * sb - bc * sc) / (bb * cc - bc * bc), (bb * sc - bc * sb) / (bb * cc - bc * bc)];
+                if (u < -1e-3 || v < -1e-3 || u + v > 1.001) continue;
+                const side = hollow || (inside && k < start + inside.count) ? 'hidden' : 'drawn';
+                nearest[side] = Math.min(nearest[side], distance);
+              }
+            });
+          });
+          return nearest.hidden < nearest.drawn - 0.01;
+        });
+      };
+      /** Draws the picture as the game does, then with everything that exists, and compares every pixel. */
+      const compare = (where) => {
+        const paused = !sun.shadow.autoUpdate;
+        if (paused) {
+          // The old shadows must not be seen anywhere, so they are replaced by wrong ones first.
+          sun.position.x += 3;
+          sun.shadow.needsUpdate = true;
+          renderer.render(scene, view.camera);
+          sun.position.x -= 3;
+        }
+        const now = draw(less);
+        const groups = [];
+        scene.traverse((node) => node.geometry?.userData.groups && groups.push(...node.geometry.userData.groups));
+        const kept = groups.map(({ hollow, inside }) => ({ hollow, inside }));
+        for (const group of groups) group.hollow = group.inside = undefined;
+        sun.shadow.autoUpdate = true;
+        const full = draw(all);
+        groups.forEach((group, i) => Object.assign(group, kept[i]));
+        sun.shadow.autoUpdate = !paused;
+        const pixels = [];
+        for (let i = 0; i < size; i += 4) if (less[i] !== all[i] || less[i + 1] !== all[i + 1] || less[i + 2] !== all[i + 2]) pixels.push(i / 4);
+        part.pictures++;
+        if (paused) part.paused++;
+        if (full[1] > now[1]) part.fewer++;
+        part.calls = Math.max(part.calls, full[0] - now[0]);
+        part.triangles = Math.max(part.triangles, full[1] - now[1]);
+        if (!pixels.length) return;
+        // Triangles seen edge-on can leave a stray dot on what covers them. Such a dot is no loss, so every pixel that
+        // differs is looked up: what lies there in front must be something that is still drawn.
+        const missing = pixels.length > 200 ? pixels.length : pixels.filter(isHiddenInFront).length;
+        if (missing) part.wrong.push([where, missing]);
+        part.dots = Math.max(part.dots, pixels.length);
+        if (pixels.length) part.dotted++;
+      };
+      const begin = (name) => { part = result[name] = { pictures: 0, paused: 0, fewer: 0, calls: 0, triangles: 0, dots: 0, dotted: 0, wrong: [] }; };
+      const at = ({ x, y, z }) => [x, y, z].map((value) => value.toFixed(1)).join(', ');
+      const walk = (way) => {
+        g.goTo(way[0][0], way[0][1], way[0][2]);
+        g.frames(60);
+        let frame = 0;
+        for (const [x, z] of way.slice(1)) {
+          for (let i = 0; i < 700 && Math.hypot(x - g.body.position.x, z - g.body.position.z) > 0.5; i++) {
+            const [dx, dz] = [x - g.body.position.x, z - g.body.position.z];
+            const want = Math.atan2(-dx, -dz);
+            view.yaw += Math.atan2(Math.sin(want - view.yaw), Math.cos(want - view.yaw)) * 0.04;
+            const length = Math.hypot(dx, dz);
+            g.body.update(1 / 60, dx / length, dz / length);
+            g.beforeRender(1, 1 / 60);
+            if (frame++ % 3 === 0) compare(`Aeren ${at(g.body.position)} camera ${at(view.camera.position)}`);
+          }
+          if (Math.hypot(x - g.body.position.x, z - g.body.position.z) > 0.5) throw new Error(`stuck on the way to ${x}, ${z}, at ${at(g.body.position)}`);
+        }
+      };
+      for (const [name, way] of Object.entries(ways)) {
+        begin(name);
+        walk(way);
+        // What is opened inside stays open on the way out and back.
+        for (const { id, act, x, z } of g.interactions.all) if (id.startsWith('chest') && Math.hypot(x - g.body.position.x, z - g.body.position.z) < 30) act();
+        g.frames(200);
+        const before = JSON.stringify(g.states());
+        walk([...way].reverse());
+        g.frames(30);
+        walk(way);
+        if (JSON.stringify(g.states()) !== before) throw new Error(`something changed in the ${name}`);
+      }
+      // The camera anywhere around the caves, also where the game never puts it: high up, close to the mouths, in every corner.
+      const random = g.random(11);
+      const center = { 'forest cave': [-87, -84], 'room under the ruins': [99, 20], 'cave behind the waterfall': [56, -110], 'tunnel to the hidden garden': [104, -18] };
+      for (const [name, [cx, cz]] of Object.entries(center)) {
+        begin(`any camera, ${name}`);
+        let [bx, bz] = [cx, cz];
+        for (let i = 0; i < 400; i++) {
+          if (i % 10 === 0) {
+            // Aeren is never far from the camera, or the world around it would not exist.
+            const reach = i % 20 ? 14 : 40;
+            [bx, bz] = [cx + (random() - 0.5) * 2 * reach, Math.max(cz + (random() - 0.5) * 2 * reach, -125)];
+            g.goTo(bx, bz, i % 40 === 0);
+            g.frames(3);
+            // Aeren's pose reaches the picture with the first drawing after a move.
+            renderer.render(scene, view.camera);
+          }
+          const [x, z] = [bx + (random() - 0.5) * 20, bz + (random() - 0.5) * 20];
+          const floor = g.terrain.heightAt(x, z, -99);
+          const y = i % 4 === 1 ? floor + 0.4 + random() * 4 : g.heightAt(x, z) + 0.4 + random() * random() * 15;
+          view.camera.position.set(x, y, z);
+          // Not in the rock, nor so close that the picture would cut into it. The game keeps at least this much space, too.
+          if ([-0.5, 0, 0.5].some((dx) => [-0.5, 0, 0.5].some((dz) => y - 0.3 < g.terrain.heightAt(x + dx, z + dz, y) || y + 0.3 > g.terrain.ceilingOver(x + dx, z + dz, y)))) continue;
+          // Every second one looks at the cave.
+          const turn = random() * Math.PI * 2;
+          if (i % 3) view.camera.lookAt(cx + (random() - 0.5) * 16, floor + random() * 4, cz + (random() - 0.5) * 20);
+          else view.camera.lookAt(x + Math.sin(turn), y + random() - 0.6, z + Math.cos(turn));
+          g.environment.updateShadow(view.camera);
+          compare(`camera ${at(view.camera.position)}`);
+        }
+      }
+      return result;
+    }, WAYS);
+    await page.close();
+    for (const [name, { pictures, paused, fewer, calls, triangles, dots, dotted, wrong }] of Object.entries(report)) {
+      console.log(`      ${name}: ${pictures} pictures, ${wrong.length} with something missing, ${dotted} without an old stray dot (at most ${dots} pixels in a picture); fewer triangles in ${fewer}, shadows paused in ${paused}; at most ${calls} draw calls and ${triangles} triangles saved`);
+    }
+    const wrong = Object.values(report).flatMap((part) => part.wrong);
+    assert.equal(wrong.length, 0, `something is missing in ${wrong.length} pictures, such as ${wrong.sort((a, b) => b[1] - a[1]).slice(0, 5).map(([where, count]) => `${where} (${count} pixels)`).join('; ')}`);
+    assert.ok(Object.values(report).every(({ fewer }) => fewer > 0), 'nothing was left out somewhere');
+    return `${Object.values(report).reduce((sum, { pictures }) => sum + pictures, 0)} pictures, nothing that could be seen is missing`;
+  });
 }
 
 if (wanted('pictures')) {

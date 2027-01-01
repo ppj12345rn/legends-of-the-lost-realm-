@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { drawGroupsInView, showGroups } from './batch.js';
+import { drawGroupsInView, markGroups, showGroups } from './batch.js';
 import { createLandMaterial, joinLand } from './land.js';
 import { castLightShadow } from './props.js';
 import { CHUNK_SIZE, createGround } from './terrain.js';
@@ -105,7 +105,7 @@ export class WorldStream {
       chunk = { key, cx, cz, near: false };
       this.#chunks.set(key, chunk);
       // Chunks that start near skip the light version until the player walks away.
-      if (near) chunk.land = this.#add(createGround(cx, cz), this.#ground);
+      if (near) this.#addGround(chunk);
       else this.#addFar(chunk);
     }
     if (near) {
@@ -140,8 +140,16 @@ export class WorldStream {
     this.#discard(chunk, 'plants', 'town');
     this.#collision.remove(chunk.key);
     chunk.near = false;
-    if (!chunk.land.geometry.userData.groups) this.#addFar(chunk);
+    if (!isJoined(chunk.land)) this.#addFar(chunk);
     this.#showFar(chunk, true);
+  }
+
+  #addGround(chunk) {
+    const ground = createGround(chunk.cx, chunk.cz);
+    chunk.land = this.#add(ground, this.#ground);
+    if (!ground.userData.inside) return;
+    markGroups(ground, [[ground]]);
+    drawGroupsInView(chunk.land);
   }
 
   #addFar(chunk) {
@@ -155,8 +163,8 @@ export class WorldStream {
 
   /** Shows a chunk with its light models, or only its ground while the full ones stand there. */
   #showFar({ land }, shown) {
+    if (!isJoined(land)) return;
     const { groups } = land.geometry.userData;
-    if (!groups) return;
     land.material = shown ? this.#land : this.#ground;
     showGroups(land.geometry, shown ? groups.length : 1);
   }
@@ -178,6 +186,9 @@ export class WorldStream {
     }
   }
 }
+
+/** True when the plants and buildings of a chunk are in the same mesh as its ground. */
+const isJoined = ({ geometry }) => geometry.userData.groups?.length > 1;
 
 /** Distance from a spot to the nearest point of a chunk. */
 function distanceTo({ cx, cz }, x, z) {
