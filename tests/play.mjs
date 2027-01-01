@@ -978,6 +978,8 @@ await check('the village stays within the drawing budget', async () => {
 });
 
 section = 'places';
+// The gate of the ruins starts closed. Part "objects" tests it, here the way is open.
+if (part === 'places') await page.evaluate(() => { __game.interactions.get('lever').act(); __game.gate.update(5, __game.body.position); });
 
 /** Waits for the models of the caves and ruins, then stands at a spot, on the floor of a hollow if there is one. */
 await page.evaluate(() => {
@@ -1515,6 +1517,204 @@ await check('joystick, camera and Action work at the same time', async () => {
   assert.equal(await uses(), count + 1, 'not used');
   assert.ok(during.move.forward > 0.1 && after.move.forward > 0.1, 'the joystick let go');
   assert.ok(Math.abs(after.yaw - before.yaw) > 0.4 && after.yaw !== during.yaw, 'the camera stopped');
+});
+
+await check('chests open once, show what is inside and stay open', async () => {
+  const report = [];
+  for (const id of ['chest-cave', 'chest-falls', 'chest-cellar']) {
+    await standBy(id);
+    assert.equal(await page.locator('#action').innerText(), 'เปิด');
+    assert.equal(await page.evaluate((name) => __game.chests.openness(name), id), 0);
+    const states = new Set();
+    await touches('touchStart', { 1: await actionAt() });
+    await touches('touchEnd', {});
+    for (let i = 0; i < 24; i++) {
+      await wait(80);
+      states.add((await read()).state);
+    }
+    assert.ok(states.has('Interact'), 'Aeren does not reach out');
+    assert.equal(await page.evaluate((name) => __game.chests.openness(name), id), 1, 'not open');
+    assert.ok(await page.locator('#action').isHidden(), 'can be opened twice');
+    assert.match(await readable(), /เหรียญ/);
+    await page.screenshot({ path: `${OUTPUT}/${id}.png` });
+    // The lid must not go into the wall behind it.
+    const inside = await page.evaluate((name) => {
+      const { chests, terrain } = __game;
+      const lid = chests.group.children.find((child) => child.isMesh && child.visible);
+      lid.updateWorldMatrix(true, false);
+      const position = lid.geometry.getAttribute('position');
+      const point = lid.position.clone();
+      let hidden = 0;
+      for (let i = 0; i < position.count; i++) {
+        point.fromBufferAttribute(position, i).applyMatrix4(lid.matrixWorld);
+        if (terrain.heightAt(point.x, point.z, point.y) > point.y + 0.02 || terrain.ceilingOver(point.x, point.z, point.y) < point.y || (name === 'chest-cellar' && point.z < 10.5)) hidden++;
+      }
+      return hidden;
+    }, id);
+    assert.equal(inside, 0, `${id}: the lid is in the wall`);
+    report.push(id);
+  }
+  // Far away everything is unloaded. Coming back, the chest is still open.
+  const again = await page.evaluate(async () => {
+    await __game.settleAt(0, 0);
+    __game.stepAll(0.5);
+    await __game.standBy('chest-cave');
+    return [__game.chests.openness('chest-cave'), __game.interactions.target];
+  });
+  assert.deepEqual(again, [1, null]);
+  return report.join(', ');
+});
+
+/** Runs from one spot to the next and returns how close Aeren comes to the last one. */
+await page.evaluate(() => {
+  __game.runAlong = (points, { jumping = false, seconds = 12 } = {}) => {
+    const { body } = __game;
+    for (const [x, z] of points) {
+      for (let i = 0; i < seconds * 60; i++) {
+        const [dx, dz] = [x - body.position.x, z - body.position.z];
+        const distance = Math.hypot(dx, dz);
+        if (distance < 0.4) break;
+        if (jumping && i % 30 === 0) body.requestJump();
+        body.update(1 / 60, dx / distance, dz / distance);
+      }
+    }
+    const [x, z] = points.at(-1);
+    return Math.hypot(x - body.position.x, z - body.position.z);
+  };
+});
+
+await check('the closed gate stops Aeren, and the courtyard has other ways in', async () => {
+  const result = await page.evaluate(async () => {
+    __game.loop.stop();
+    const { body, runAlong, settleAt, gate } = __game;
+    const passed = [];
+    let tries = 0;
+    for (const jumping of [false, true]) {
+      for (const [from, to] of [[80, 86], [86, 80]]) {
+        for (const lane of [17.5, 18.2, 19, 19.8, 20.5]) {
+          await settleAt(from, lane, 4.2);
+          runAlong([[to, lane]], { jumping, seconds: 3 });
+          tries++;
+          if ((body.position.x - 83) * (from - 83) < 0) passed.push(`${from} to ${to} at ${lane}`);
+        }
+      }
+    }
+    const ways = {};
+    for (const [name, points] of Object.entries({ south: [[98, 42], [97.5, 34], [97, 29]], north: [[98, 8], [97, 13], [97, 17]] })) {
+      await settleAt(...points[0], 4.2);
+      ways[`in from the ${name}`] = runAlong(points) < 0.5;
+      ways[`out to the ${name}`] = runAlong([...points].reverse()) < 0.5;
+    }
+    return { passed, tries, ways, open: gate.isOpen };
+  });
+  assert.deepEqual(result.passed, []);
+  assert.equal(result.open, false);
+  assert.ok(Object.values(result.ways).every(Boolean), JSON.stringify(result.ways));
+  return `${result.tries} tries; ${Object.keys(result.ways).join(', ')}`;
+});
+
+await check('the lever opens the gate for good', async () => {
+  await standBy('lever');
+  assert.equal(await page.locator('#action').innerText(), 'ดึง');
+  await touches('touchStart', { 1: await actionAt() });
+  await touches('touchEnd', {});
+  await wait(900);
+  const moving = await page.evaluate(() => [__game.gate.pulled, __game.gate.isOpen]);
+  await page.waitForFunction(() => __game.gate.isOpen && __game.gate.raised > 4.1, null, { timeout: 15_000 });
+  await page.screenshot({ path: `${OUTPUT}/gate-open.png` });
+  assert.deepEqual(moving, [true, false], 'the gate opens at once');
+  assert.ok(await page.locator('#action').isHidden(), 'the lever can be pulled twice');
+  const through = await page.evaluate(async () => {
+    __game.loop.stop();
+    const { settleAt, runAlong } = __game;
+    const missed = [];
+    for (const [from, to] of [[79, 87], [87, 79]]) for (const lane of [17.8, 18.4, 19, 19.6, 20.2]) {
+      await settleAt(from, lane, 4.2);
+      if (runAlong([[to, lane]], { seconds: 4 }) > 0.5) missed.push(`${from} to ${to} at ${lane}`);
+    }
+    await settleAt(0, 0);
+    await settleAt(80, 19);
+    return { missed, open: __game.gate.isOpen };
+  });
+  assert.deepEqual(through, { missed: [], open: true });
+});
+
+await check('nobody is caught under the rising gate', async () => {
+  const worst = await page.evaluate(async () => {
+    // A second gate on the same collision, pulled while Aeren runs against it.
+    const { body, collision, settleAt, gate, sites, interactions } = __game;
+    const found = [];
+    for (const from of [81, 85]) {
+      const lever = interactions.get('lever');
+      const other = new gate.constructor({ sites, collision, interactions, onMessage: () => {} });
+      await settleAt(from, 19, 4.2);
+      interactions.get('lever').act();
+      interactions.add(lever);
+      const way = Math.sign(83 - from);
+      let crossed = null;
+      for (let i = 0; i < 300; i++) {
+        other.update(1 / 60, body.position);
+        body.update(1 / 60, way, 0);
+        if (crossed === null && (body.position.x - 83) * way > 0) crossed = other.raised;
+      }
+      found.push([crossed > 2.2, Math.abs(body.position.x - 83) > 2]);
+    }
+    return found;
+  });
+  assert.deepEqual(worst, [[true, true], [true, true]]);
+});
+
+await check('torches are lit and put out without any real light', async () => {
+  const count = () => page.evaluate(() => {
+    let lights = 0;
+    __game.scene.traverse((node) => { if (node.isLight) lights++; });
+    return [lights, __game.renderer.info.programs.length, __game.torches.lit];
+  });
+  const report = [];
+  for (const id of ['torch-1', 'torch-2', 'torch-3', 'torch-4']) {
+    await standBy(id);
+    assert.equal(await page.locator('#action').innerText(), 'จุดไฟ');
+    report.push(await count());
+    await touches('touchStart', { 1: await actionAt() });
+    await touches('touchEnd', {});
+    await wait(900);
+    assert.equal(await page.locator('#action').innerText(), 'ดับไฟ');
+  }
+  const all = await count();
+  await page.screenshot({ path: `${OUTPUT}/torches.png` });
+  await touches('touchStart', { 1: await actionAt() });
+  await touches('touchEnd', {});
+  await wait(900);
+  const less = await count();
+  assert.equal(all[0], 2, `${all[0]} lights`);
+  assert.deepEqual([all[2], less[2]], [4, 3]);
+  // One new shader for the glow on the ground is compiled once, never per torch.
+  assert.ok(all[1] - report[0][1] <= 1, `${all[1] - report[0][1]} new shaders`);
+  return `2 lights before and after, ${all[1] - report[0][1]} new shader`;
+});
+
+await check('walking or jumping ends the reaching at once', async () => {
+  const result = await page.evaluate(async () => {
+    __game.loop.stop();
+    await __game.settleAt(0, 0);
+    const { model, body } = __game;
+    const after = [];
+    model.reach();
+    __game.stepAll(0.3);
+    after.push(model.state);
+    __game.stepAll(0.25, 0, 1);
+    after.push(model.state, body.speed > 3);
+    __game.stepAll(0.6);
+    model.reach();
+    __game.stepAll(0.2);
+    body.requestJump();
+    __game.stepAll(0.1);
+    after.push(model.state, body.grounded);
+    __game.stepAll(1.5);
+    after.push(model.state);
+    return after;
+  });
+  assert.deepEqual(result, ['Interact', 'Running_A', true, 'Jump_Start', false, 'Idle_A']);
 });
 
 await check('the Action button fits every iPhone screen', async () => {

@@ -7,8 +7,8 @@
     },
     "aeren-animations": {
       "file": "animations/aeren.glb",
-      "bytes": 133640,
-      "hash": "33b0479ab0"
+      "bytes": 159408,
+      "hash": "f428c6a1d6"
     },
     "forest": {
       "file": "environments/forest/forest.glb",
@@ -32,13 +32,13 @@
     },
     "ruins": {
       "file": "environments/ruins/ruins.glb",
-      "bytes": 371884,
-      "hash": "5d0c72bbea"
+      "bytes": 491616,
+      "hash": "9055da2fb6"
     },
     "ruins-light": {
       "file": "environments/ruins/ruins-light.glb",
-      "bytes": 170948,
-      "hash": "86664c5cf5"
+      "bytes": 176336,
+      "hash": "a6707b3e99"
     },
     "forest-light": {
       "file": "environments/forest/forest-light.glb",

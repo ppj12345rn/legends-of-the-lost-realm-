@@ -36,11 +36,11 @@ test('Aeren is one mesh with two materials on the 23-bone rig', async () => {
   assert.ok(!aeren.listNodes().some((node) => /Cape|Quiver|Ranger_Head/.test(node.getName())));
 });
 
-test('all six Phase 1 clips target bones that Aeren has', async () => {
+test('all clips target bones that Aeren has', async () => {
   const clips = (await open('aeren-animations')).listAnimations();
   assert.deepEqual(
     clips.map((clip) => clip.getName()).sort(),
-    ['Idle_A', 'Jump_Idle', 'Jump_Land', 'Jump_Start', 'Running_A', 'Walking_A'],
+    ['Idle_A', 'Interact', 'Jump_Idle', 'Jump_Land', 'Jump_Start', 'Running_A', 'Walking_A'],
   );
   const bones = new Set((await open('aeren')).listNodes().map((node) => node.getName()));
   for (const clip of clips) for (const channel of clip.listChannels()) assert.ok(bones.has(channel.getTargetNode().getName()));

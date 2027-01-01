@@ -1,6 +1,8 @@
 // What stands in the caves and ruins. Plain lists, so places are easy to change.
 // [model, x, z, { y, turn, scale, solid }]. `y` is a height in the world, or left out to rest on the ground.
 
+import { CHESTS, LEVER, TORCHES } from '../interaction/objects-plan.js';
+
 /** Level of the courtyard and of the room under it. */
 const COURT = 4.2;
 const CELLAR = -1.8;
@@ -8,6 +10,15 @@ const SIDE = Math.PI / 2;
 
 const wall = (model, x, z, turn = 0, y = COURT, scale = 1) => [model, x, z, { y, turn, scale, solid: 'wall' }];
 const low = (x, z, turn, wide = 1, high = 1.25) => wall('wall', x, z, turn, CELLAR, [wide, high, 1]);
+
+/** The lower part of the chest in a hollow, with coins in it. The lid moves, so chests.js adds it. */
+const chestIn = (place) => CHESTS.filter(({ hollow }) => hollow === place).flatMap(({ model, x, z, turn }) => [
+  [model, x, z, { turn }],
+  // The golden chest is full of gold by itself.
+  ...(model === 'chest_gold' ? [] : [[-0.45, 0.1, 0.4], [-0.1, 0.25, 0.46], [0.3, 0.05, 0.42], [0.5, 0.3, 0.38], [0.1, -0.1, 0.52], [-0.3, -0.15, 0.48]]).map(([dx, dz, lift], i) => [
+    'coin', x + dx * Math.cos(turn) + dz * Math.sin(turn), z - dx * Math.sin(turn) + dz * Math.cos(turn), { turn: i, lift, scale: 1.45 },
+  ]),
+]);
 
 const tiles = [];
 // North row first. L whole, R broken by rocks, S four small ones, B small and broken, . bare earth.
@@ -26,7 +37,7 @@ const tiles = [];
 for (let z = 22; z < 34; z += 2) for (const x of [100, 106.4]) tiles.push(['floor_tile_small', x, z, { y: COURT + 0.05, solid: 'slab' }]);
 
 const RUINS = [
-  // The gate in the west. Its iron bars are drawn up into the wall above.
+  // The gate in the west. Its iron bars belong to gate.js and are drawn up into the wall above.
   wall('wall', 83, 15, SIDE), wall('wall_sloped', 83, 15, SIDE, COURT + 4),
   wall('wall', 83, 23, SIDE), wall('wall_sloped', 83, 23, -SIDE, COURT + 4),
   wall('wall_gated', 83, 19, SIDE, COURT + 4),
@@ -49,6 +60,9 @@ const RUINS = [
   ['rubble_half', 91, 32.2, { y: COURT, turn: 2.3, scale: 0.32, solid: 'wall' }],
   ['column', 92, 25, { y: COURT, scale: 1.25, solid: 'wall' }],
   ['barrel_large', 85.3, 14.6, { y: COURT + 0.1, solid: 'wall' }], ['box_large', 104.9, 15, { y: COURT + 0.1, turn: 0.3, solid: 'wall' }],
+  // The foot of the lever, and torches that wait to be lit. What moves or burns is added by gate.js and torches.js.
+  ['column', LEVER.x, LEVER.z, { scale: [1, 0.72, 1], solid: 'wall' }],
+  ...TORCHES.map(({ x, z }) => ['torch', x, z, { lift: 0.6, scale: 1.45, solid: 'wall' }]),
   ...tiles,
 ];
 
@@ -65,6 +79,7 @@ const CELLAR_ROOM = [
   ['column', 92, 14, { y: CELLAR, scale: 1.1, solid: 'wall' }], ['candle_triple', 92, 14, { y: CELLAR + 1.35 }],
   ['barrel_large', 90.6, 16.3, { y: CELLAR, solid: 'wall' }], ['box_large', 90.7, 11.6, { y: CELLAR, turn: 0.4, solid: 'wall' }],
   ['table_medium_broken', 98.4, 15.9, { y: CELLAR, turn: 0.5, solid: 'wall' }],
+  ...chestIn('cellar'),
 ];
 
 const torch = (x, z) => ['torch_lit', x, z, { lift: 0.55, scale: 1.45, solid: 'wall' }];
@@ -78,6 +93,7 @@ const CAVE = [
   rock('Rock_2_D', -99.2, -90.8, 1, 1.1), rock('Rock_1_G', -87.3, -88.4, 2, 1.2),
   ['barrel_large', -71.7, -90, { solid: 'wall' }], ['box_large', -71.9, -86.8, { turn: 0.5, solid: 'wall' }], ['box_large', -74.3, -86.1, { turn: 1.2, scale: 0.8, solid: 'wall' }],
   ['candle_triple', -71.9, -86.8, { lift: 1.5 }],
+  ...chestIn('cave'),
 ];
 
 const FALLS = [
@@ -86,6 +102,7 @@ const FALLS = [
   // Low rocks at the edge keep Aeren from walking through the falling water.
   rock('Rock_1_D', 59.2, -106.3, 0.3, 1.3), rock('Rock_1_G', 60.9, -106.5, 2, 1.4), rock('Rock_2_D', 62.5, -106.3, 1, 1.3),
   ['column', 64, -115.6, { scale: 1.1, solid: 'wall' }], ['candle_triple', 64, -115.6, { lift: 1.4 }],
+  ...chestIn('falls'),
 ];
 
 const bloom = (color, x, z, scale = 0.55) => [`${color}:Bush_1_B`, x, z, { turn: x * 7, scale }];

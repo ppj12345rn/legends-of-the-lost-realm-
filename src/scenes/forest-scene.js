@@ -1,7 +1,10 @@
 import * as THREE from 'three';
 import { ThirdPersonCamera } from '../camera/third-person-camera.js';
+import { Chests } from '../interaction/chests.js';
+import { Gate } from '../interaction/gate.js';
 import { Interactions } from '../interaction/interactions.js';
 import { Signs } from '../interaction/signs.js';
+import { Torches } from '../interaction/torches.js';
 import { PlayerBody } from '../player/player-body.js';
 import { PlayerModel } from '../player/player-model.js';
 import { Collision } from '../world/collision.js';
@@ -47,9 +50,12 @@ export function createForestScene([aeren, animations, forest, lightForest, river
   const water = new Water(kit);
   scene.add(stream.group, village.group, sites.group, water.group, ...bridges.meshes);
   const body = new PlayerBody(collision);
-  const interactions = new Interactions(collision, body);
+  const interactions = new Interactions(collision, body, () => model.reach());
   const signs = new Signs({ kit, collision, interactions, onMessage });
-  scene.add(signs.group);
+  const chests = new Chests({ sites, collision, interactions, onMessage });
+  const gate = new Gate({ sites, collision, interactions, onMessage });
+  const torches = new Torches({ sites, interactions });
+  scene.add(signs.group, chests.group, gate.group, torches.group);
   const model = new PlayerModel(aeren, animations);
   scene.add(model.root);
   const view = new ThirdPersonCamera(collision, body.position);
@@ -95,6 +101,9 @@ export function createForestScene([aeren, animations, forest, lightForest, river
     sites,
     interactions,
     signs,
+    chests,
+    gate,
+    torches,
     get indoors() {
       return indoors;
     },
@@ -122,6 +131,9 @@ export function createForestScene([aeren, animations, forest, lightForest, river
       stream.update(body.position);
       sites.update(elapsed, body.position, view.camera.position);
       signs.update(body.position);
+      chests.update(elapsed, body.position);
+      gate.update(elapsed, body.position);
+      torches.update(elapsed, body.position);
       interactions.update(elapsed);
       model.place(body, blend);
       adapt(elapsed, model.root.position);

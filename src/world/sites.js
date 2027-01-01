@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { allTorches, insideNormal, lightAt } from './cave-light.js';
+import { allTorches, brightnessAt, insideNormal, lightAt } from './cave-light.js';
 import { HOLLOWS } from './hollows.js';
 import { castLightShadow, withShadow } from './props.js';
+import { TORCHES } from '../interaction/objects-plan.js';
 import { OPEN_TORCHES, SCREENS, SITES } from './sites-plan.js';
 import { heightAt } from './terrain.js';
 
@@ -34,6 +35,7 @@ export class Sites {
   #wait = 0;
   #material;
   #insideMaterial;
+  #movingMaterial;
   #flames;
   #screens;
   #view = 70;
@@ -49,6 +51,8 @@ export class Sites {
     this.#collision = collision;
     this.#material = new THREE.MeshLambertMaterial({ map });
     this.#insideMaterial = new THREE.MeshLambertMaterial({ map, vertexColors: true });
+    // What moves would turn its normals, so it carries all of its light itself.
+    this.#movingMaterial = new THREE.MeshBasicMaterial({ map, vertexColors: true });
     this.#sites = SITES.map((site) => ({ ...site, hollow: HOLLOWS.find(({ name }) => name === site.hollow), meshes: {} }));
     this.#flames = createFlames();
     this.group.add(this.#flames);
@@ -216,6 +220,45 @@ export class Sites {
     return model ? repaint(this.#forest(`${model}_Color1`, kit === this.#kits.light), PAINT[paint]) : kit.geometry(name);
   }
 
+  /** A part of a model that moves by itself, such as a lid. It turns around its own hinge. Needs the kits. */
+  movingPart(name, item, hollowName) {
+    const hollow = HOLLOWS.find((other) => other.name === hollowName);
+    const placed = matrixOf(item, true);
+    const origin = this.#kits.full.origin(name);
+    const geometry = this.#kits.full.geometry(name);
+    const inWorld = geometry.clone().applyMatrix4(placed);
+    const [position, normals] = [inWorld.getAttribute('position'), inWorld.getAttribute('normal')];
+    const colors = new Float32Array(position.count * 3);
+    for (let i = 0; i < position.count; i++) {
+      normal.fromBufferAttribute(normals, i);
+      brightnessAt(hollow, position.getX(i), position.getY(i), position.getZ(i), normal, color).toArray(colors, i * 3);
+    }
+    geometry.translate(-origin.x, -origin.y, -origin.z).setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    const mesh = new THREE.Mesh(geometry, this.#movingMaterial);
+    mesh.rotation.order = 'YXZ';
+    mesh.position.copy(origin).applyMatrix4(placed);
+    mesh.rotation.y = item[3].turn ?? 0;
+    return mesh;
+  }
+
+  /** A copy of a model, for things that stand under the sky and move. Needs the kits. */
+  part(name) {
+    return this.#kits.full.geometry(name);
+  }
+
+  get material() {
+    return this.#material;
+  }
+
+  /** Strength of the flame, 0 to 1, on one of the torches that can be lit. */
+  setFlame(index, power) {
+    const attribute = this.#flames.geometry.getAttribute('power');
+    const first = attribute.count - (TORCHES.length - index) * 2;
+    attribute.setX(first, power);
+    attribute.setX(first + 1, power);
+    attribute.needsUpdate = true;
+  }
+
   /** Paints the light of the torches on a model. */
   #light(geometry, hollow, steps) {
     const position = geometry.getAttribute('position');
@@ -252,7 +295,7 @@ const color = new THREE.Color();
 const edgeDistance = ({ center: [x, z], radius }, position) => Math.max(Math.hypot(position.x - x, position.z - z) - radius, 0);
 
 /** The floor of a hollow. */
-const floorAt = (x, z) => heightAt(x, z, -99);
+export const floorAt = (x, z) => heightAt(x, z, -99);
 
 function lowestAround(x, z, reach) {
   return Math.min(...[[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dz]) => heightAt(x + dx * reach * 0.5, z + dz * reach * 0.5)));
@@ -283,18 +326,23 @@ function createFlames() {
   const spots = [
     ...allTorches(floorAt).map(({ x, y, z, strength }) => [x, y, z, strength]),
     ...OPEN_TORCHES.map(([x, y, z]) => [x, y, z, 0.7]),
+    // Out until Aeren lights them. They come last, see setFlame().
+    ...TORCHES.map(({ x, z }) => [x, heightAt(x, z) + 1.32, z, 1, 0]),
   ];
   const position = [];
   const seed = [];
-  spots.forEach(([x, y, z, strength], i) => {
+  const power = [];
+  spots.forEach(([x, y, z, strength, burning = 1], i) => {
     for (const [size, lift] of [[1.5, 0], [0.3, 0]]) {
       position.push(x, y + lift, z);
       seed.push(size * (0.7 + strength * 0.3), i * 1.7);
+      power.push(burning);
     }
   });
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
   geometry.setAttribute('seed', new THREE.Float32BufferAttribute(seed, 2));
+  geometry.setAttribute('power', new THREE.Float32BufferAttribute(power, 1));
   const flames = new THREE.Points(geometry, new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
@@ -302,6 +350,7 @@ function createFlames() {
     uniforms: { time: { value: 0 }, scale: { value: 400 } },
     vertexShader: `
       attribute vec2 seed;
+      attribute float power;
       uniform float time;
       uniform float scale;
       varying float vGlow;
@@ -312,9 +361,9 @@ function createFlames() {
         // A little closer to the camera, so the torch itself does not cover its light.
         mvPosition.xyz *= 1.0 - 0.25 / max(-mvPosition.z, 1.0);
         gl_Position = projectionMatrix * mvPosition;
-        gl_PointSize = min(scale * seed.x * flicker / -mvPosition.z, 400.0);
+        gl_PointSize = min(scale * seed.x * flicker * power / -mvPosition.z, 400.0);
         vSmall = step(seed.x, 0.6);
-        vGlow = flicker * (1.0 - smoothstep(26.0, 46.0, -mvPosition.z));
+        vGlow = flicker * power * (1.0 - smoothstep(26.0, 46.0, -mvPosition.z));
       }`,
     fragmentShader: `
       varying float vGlow;

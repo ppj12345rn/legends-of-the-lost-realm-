@@ -25,7 +25,7 @@ const FOREST = [
 ].map((name) => `${name}_Color1`);
 
 const PLAYER_CLIPS = {
-  'Rig_Medium_General.glb': ['Idle_A'],
+  'Rig_Medium_General.glb': ['Idle_A', 'Interact'],
   'Rig_Medium_MovementBasic.glb': ['Walking_A', 'Running_A', 'Jump_Start', 'Jump_Idle', 'Jump_Land'],
 };
 
@@ -82,7 +82,7 @@ function renumberBones(primitive, map) {
   }
 }
 
-/** Only the clips Phase 1 plays, without the mannequin mesh stored beside them. */
+/** Only the clips the game plays, without the mannequin mesh stored beside them. */
 async function buildAnimations() {
   const document = new Document();
   for (const [file, clips] of Object.entries(PLAYER_CLIPS)) {
@@ -135,14 +135,17 @@ const VILLAGE = [
 const RUINS = [
   'wall', 'wall_broken', 'wall_sloped', 'wall_gated', 'rubble_large', 'rubble_half', 'pillar', 'column', 'barrier',
   'floor_tile_large', 'floor_tile_large_rocks', 'floor_tile_small', 'floor_tile_small_broken_A', 'stairs_long_modular_center',
-  'torch_lit', 'torch_mounted', 'candle_triple', 'barrel_large', 'box_large', 'table_medium_broken', 'banner_patternA_green',
+  'torch', 'torch_lit', 'torch_mounted', 'candle_triple', 'barrel_large', 'box_large', 'table_medium_broken', 'banner_patternA_green',
 ].map((name) => `dungeon/${name}`);
+
+/** Things that open and move. They are small and seen from close by, so there are no light versions. */
+const RUINS_DETAILS = ['chest', 'chest_gold', 'coin'].map((name) => `dungeon/${name}`);
 
 const buildForest = () => buildKit('Forest', FOREST.map((name) => `forest/models/${name}`));
 const buildRiverside = () => buildKit('Riverside', RIVERSIDE);
 
 /** Joins separate models into one file. Models from the same pack share their texture. */
-async function buildKit(title, names) {
+async function buildKit(title, names, extend = () => {}) {
   const document = new Document();
   const scene = document.createScene(title);
   for (const name of names) {
@@ -155,15 +158,42 @@ async function buildKit(title, names) {
     }
   }
   document.getRoot().setDefaultScene(scene);
+  extend(document, scene);
   return finish(document);
 }
 
+/** Copies one upright bar and one rail of the iron grid out of the gated wall, for the gate that moves and for its lever. */
+function addIronParts(document, scene) {
+  const wall = document.getRoot().listNodes().find((node) => node.getName() === 'wall_gated').getMesh().listPrimitives()[0];
+  const parts = { gate_bar: [[0.18, 0.6, -0.08], [0.32, 3.1, 0.08]], gate_rail: [[-1.82, 1.03, -0.07], [1.82, 1.16, 0.07]] };
+  const names = ['POSITION', 'NORMAL', 'TEXCOORD_0'];
+  for (const [name, [low, high]] of Object.entries(parts)) {
+    const position = wall.getAttribute('POSITION');
+    const index = wall.getIndices();
+    const kept = [];
+    for (let i = 0; i < index.getCount(); i += 3) {
+      const corners = [0, 1, 2].map((k) => index.getScalar(i + k));
+      if (corners.every((corner) => position.getElement(corner, []).every((value, axis) => value >= low[axis] && value <= high[axis]))) kept.push(...corners);
+    }
+    if (kept.length !== 36) throw new Error(`${name} should be a box, but has ${kept.length / 3} triangles`);
+    const primitive = document.createPrimitive().setMaterial(wall.getMaterial());
+    for (const attribute of names) {
+      const from = wall.getAttribute(attribute);
+      const values = new Float32Array(kept.flatMap((corner) => from.getElement(corner, [])));
+      primitive.setAttribute(attribute, document.createAccessor().setType(from.getType()).setArray(values).setBuffer(from.getBuffer()));
+    }
+    primitive.setIndices(document.createAccessor().setType('SCALAR').setArray(new Uint16Array(kept.map((_, i) => i))).setBuffer(index.getBuffer()));
+    scene.addChild(document.createNode(name).setMesh(document.createMesh(name).addPrimitive(primitive)));
+  }
+}
+
 const buildVillage = () => buildPlainKit('Village', VILLAGE);
-const buildRuins = () => buildPlainKit('Ruins', RUINS);
+const buildRuins = () => buildPlainKit('Ruins', [...RUINS, ...RUINS_DETAILS], addIronParts);
+const buildPlainRuins = () => buildPlainKit('Ruins', RUINS);
 
 /** A kit whose texture is already part of another one. */
-async function buildPlainKit(title, names) {
-  const document = await io.readBinary(await buildKit(title, names));
+async function buildPlainKit(title, names, extend) {
+  const document = await io.readBinary(await buildKit(title, names, extend));
   for (const texture of document.getRoot().listTextures()) texture.dispose();
   await document.transform(dedup(), prune({ keepLeaves: true, keepAttributes: true }), unpartition());
   return io.writeBinary(document);
@@ -171,7 +201,7 @@ async function buildPlainKit(title, names) {
 
 // The houses are simple already, and lose their white walls when they get simpler.
 const buildLightVillage = () => buildLightKit(buildVillage, /home/, 0.33);
-const buildLightRuins = () => buildLightKit(buildRuins, /^$/, 0.2);
+const buildLightRuins = () => buildLightKit(buildPlainRuins, /^$/, 0.2);
 
 async function buildLightKit(build, keep, share) {
   await MeshoptSimplifier.ready;

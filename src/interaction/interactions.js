@@ -16,7 +16,7 @@ const PAUSE = 0.5;
 
 /**
  * Knows everything that can be used and picks the one the Action button is for.
- * A thing is { id, x, y, z, size, reach, label, icon, act, enabled? }: `y` is the floor it stands on, `size` how far
+ * A thing is { id, x, y, z, size, reach, label, icon, act, enabled?, gesture? }: `y` is the floor it stands on, `size` how far
  * it extends, `front` the direction it faces, `reach` how close to its edge Aeren must be. `label` and `icon` may be functions.
  */
 export class Interactions {
@@ -32,7 +32,11 @@ export class Interactions {
   #goal = new THREE.Vector3();
   #turnTo = null;
 
-  constructor(collision, body) {
+  #gesture;
+
+  /** `gesture` makes Aeren reach out, for things that ask for it. */
+  constructor(collision, body, gesture = () => {}) {
+    this.#gesture = gesture;
     this.#collision = collision;
     this.#body = body;
   }
@@ -71,6 +75,7 @@ export class Interactions {
     this.uses++;
     const { x, z } = this.#chosen;
     this.#turnTo = { angle: Math.atan2(x - this.#body.position.x, z - this.#body.position.z), left: 0.4 };
+    if (this.#chosen.gesture) this.#gesture();
     this.#chosen.act();
     return true;
   }

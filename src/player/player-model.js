@@ -3,7 +3,9 @@ import * as THREE from 'three';
 /** Ground speed at which each clip's feet stay still on the floor. */
 const WALK_STRIDE = 0.77;
 const RUN_STRIDE = 3.3;
-const FADE = { Idle_A: 0.2, Walking_A: 0.18, Running_A: 0.18, Jump_Start: 0.06, Jump_Idle: 0.14, Jump_Land: 0.07 };
+const FADE = { Idle_A: 0.2, Walking_A: 0.18, Running_A: 0.18, Jump_Start: 0.06, Jump_Idle: 0.14, Jump_Land: 0.07, Interact: 0.12 };
+/** Seconds into the clip after which Aeren is only standing again. */
+const GESTURE_TIME = 1.1;
 /** The jump clip begins with a crouch. Starting after it makes the button feel instant. */
 const JUMP_START_AT = 0.27;
 /** The landing clip begins in the air. */
@@ -21,6 +23,7 @@ export class PlayerModel {
   #weights = {};
   #jumps = 0;
   #landing = 0;
+  #gesture = 0;
   #lift = 0;
   #wasGrounded = true;
   #airTime = 0;
@@ -38,7 +41,7 @@ export class PlayerModel {
     this.#mixer = new THREE.AnimationMixer(model);
     for (const clip of animations.animations) {
       const action = this.#mixer.clipAction(clip);
-      if (clip.name === 'Jump_Start' || clip.name === 'Jump_Land') {
+      if (['Jump_Start', 'Jump_Land', 'Interact'].includes(clip.name)) {
         action.setLoop(THREE.LoopOnce);
         action.clampWhenFinished = true;
       }
@@ -46,6 +49,11 @@ export class PlayerModel {
       this.#weights[clip.name] = clip.name === this.state ? 1 : 0;
     }
     this.#actions.Idle_A.play();
+  }
+
+  /** Reaches out once. Walking or jumping ends it, so it never holds Aeren back. */
+  reach() {
+    this.#gesture = GESTURE_TIME;
   }
 
   /** Colors the whole model, for the light in caves. */
@@ -76,6 +84,8 @@ export class PlayerModel {
     this.#wasGrounded = body.grounded;
     this.#airTime = body.airTime;
     this.#landing -= step;
+    this.#gesture -= step;
+    if (!body.grounded || body.speed > 0.25) this.#gesture = 0;
 
     if (body.jumps !== this.#jumps) {
       this.#jumps = body.jumps;
@@ -90,6 +100,7 @@ export class PlayerModel {
     if (landed && fellFor > 0.2 && body.speed < 1) this.#landing = 0.38;
     if (body.speed > 0.25) this.#landing = 0;
     if (this.#landing > 0) return 'Jump_Land';
+    if (this.#gesture > 0) return 'Interact';
     if (body.speed < 0.15) return 'Idle_A';
     // Two limits keep the clip from flickering near the change of speed.
     const runFrom = this.state === 'Running_A' ? 2.3 : 2.7;
