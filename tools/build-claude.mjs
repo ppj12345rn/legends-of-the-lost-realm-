@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
 
 const output = fileURLToPath(new URL('../dist-claude/', import.meta.url));
-await build({ build: { outDir: output, emptyOutDir: true } });
+await build({ define: { __CHECK_UPDATES__: 'false' }, build: { outDir: output, emptyOutDir: true } });
 
 const assets = `${output}assets/`;
 const manifest = JSON.parse(await readFile(`${assets}manifest.json`, 'utf8'));

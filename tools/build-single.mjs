@@ -5,7 +5,7 @@ import { build } from 'vite';
 
 const output = fileURLToPath(new URL('../dist/', import.meta.url));
 const target = fileURLToPath(new URL('../dist-single/', import.meta.url));
-await build({ build: { outDir: output, emptyOutDir: true } });
+await build({ define: { __CHECK_UPDATES__: 'false' }, build: { outDir: output, emptyOutDir: true } });
 
 let html = await readFile(`${output}index.html`, 'utf8');
 const script = html.match(/<script type="module"[^>]*src="\.\/([^"]+)"[^>]*><\/script>/);

@@ -10,9 +10,18 @@ function buildId() {
   }
 }
 
+const build = buildId();
+
 export default defineConfig({
   // Relative paths, so the game works under https://<user>.github.io/<repository>/.
   base: './',
-  define: { __BUILD_ID__: JSON.stringify(buildId()) },
+  define: { __BUILD_ID__: JSON.stringify(build), __CHECK_UPDATES__: 'true' },
+  plugins: [{
+    name: 'version-file',
+    apply: 'build',
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ build }) });
+    },
+  }],
   build: { target: 'safari16.4', chunkSizeWarningLimit: 900 },
 });

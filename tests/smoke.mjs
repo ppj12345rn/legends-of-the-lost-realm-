@@ -35,6 +35,19 @@ try {
   assert.ok(await page.locator('#rotate').isHidden());
   assert.deepEqual(problems, []);
 
+  // An old copy of the page opens the new release once, and never keeps reloading.
+  let loads = 0;
+  page.on('load', () => loads++);
+  await page.route('**/version.json*', (route) => route.fulfill({ json: { build: 'newer' } }));
+  await page.goto(target);
+  await page.waitForURL(/build=newer/);
+  await page.waitForFunction(() => /FPS/.test(document.getElementById('status').textContent), null, { timeout: 30_000 });
+  assert.ok(loads <= 2, `loaded ${loads} times`);
+  // Without an answer the game still starts.
+  await page.route('**/version.json*', (route) => route.abort());
+  await page.goto(target);
+  await page.waitForFunction(() => /FPS/.test(document.getElementById('status').textContent), null, { timeout: 30_000 });
+
   // A missing model must show the error screen, not a blank page.
   await page.route('**/forest.glb*', (route) => route.abort());
   await page.reload();

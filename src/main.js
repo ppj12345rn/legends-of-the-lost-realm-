@@ -4,6 +4,7 @@ import { manageLifecycle } from './core/lifecycle.js';
 import { createLoop } from './core/loop.js';
 import { QUALITY } from './core/quality.js';
 import { createRenderer } from './core/renderer.js';
+import { openNewestRelease } from './core/updates.js';
 import { FOREST_MODELS, createForestScene } from './scenes/forest-scene.js';
 import { fadeIn, hideLoading, setLoadingProgress, showError, showNotice } from './ui/screens.js';
 import { heightAt } from './world/terrain.js';
@@ -13,6 +14,7 @@ import { createRotateNotice, createSettings } from './ui/settings.js';
 import { createStatus } from './ui/status.js';
 
 async function start() {
+  if (await openNewestRelease()) return;
   const canvas = document.getElementById('game');
   const { renderer, onResize, setMaxPixelRatio } = createRenderer(canvas);
   const world = createForestScene(await new Assets().load(FOREST_MODELS, setLoadingProgress), { onRescue: fadeIn });
