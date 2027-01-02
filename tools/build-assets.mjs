@@ -7,12 +7,18 @@ import { fileURLToPath } from 'node:url';
 import { Document, NodeIO } from '@gltf-transform/core';
 import { copyToDocument, dedup, joinPrimitives, mergeDocuments, normals, prune, resample, simplify, unpartition, weld } from '@gltf-transform/functions';
 import { MeshoptSimplifier } from 'meshoptimizer';
+import { halvePng } from './halve-png.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SOURCE = path.join(ROOT, 'assets-source');
-const OUTPUT = path.join(ROOT, 'public/assets');
+// Tests may ask for a build with other textures, in a folder of their own: node tools/build-assets.mjs <folder> <texture,texture>
+const OUTPUT = process.argv[2] ? path.resolve(process.argv[2]) : path.join(ROOT, 'public/assets');
 const io = new NodeIO();
 const read = (file) => io.read(path.join(SOURCE, file));
+
+/** Textures that are stored at half their original size, 512 x 512. Pictures from close by look the same, see tests/textures.mjs. */
+const SMALL_TEXTURES = [];
+const HALVED = process.argv[2] ? (process.argv[3] ?? '').split(',') : SMALL_TEXTURES;
 
 const FOREST = [
   'Tree_1_A', 'Tree_1_B', 'Tree_1_C', 'Tree_2_A', 'Tree_2_B', 'Tree_2_C', 'Tree_2_D',
@@ -241,6 +247,7 @@ async function buildLightForest() {
 
 async function finish(document, ...transforms) {
   await document.transform(...transforms, dedup(), prune({ keepLeaves: true }), unpartition());
+  for (const texture of document.getRoot().listTextures()) if (HALVED.includes(texture.getName())) texture.setImage(halvePng(texture.getImage()));
   return io.writeBinary(document);
 }
 
