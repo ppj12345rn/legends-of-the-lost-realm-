@@ -2,8 +2,8 @@
   "models": {
     "aeren": {
       "file": "characters/aeren.glb",
-      "bytes": 440988,
-      "hash": "cc2112341a"
+      "bytes": 434292,
+      "hash": "7c9b3f0200"
     },
     "aeren-animations": {
       "file": "animations/aeren.glb",

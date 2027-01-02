@@ -17,7 +17,7 @@ const io = new NodeIO();
 const read = (file) => io.read(path.join(SOURCE, file));
 
 /** Textures that are stored at half their original size, 512 x 512. Pictures from close by look the same, see tests/textures.mjs. */
-const SMALL_TEXTURES = [];
+const SMALL_TEXTURES = ['ranger_texture'];
 const HALVED = process.argv[2] ? (process.argv[3] ?? '').split(',') : SMALL_TEXTURES;
 
 const FOREST = [
